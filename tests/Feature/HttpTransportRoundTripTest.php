@@ -30,6 +30,18 @@ final class HttpTransportRoundTripTest extends TestCase
 {
     private const TOKEN = 'round-trip-secret';
 
+    /**
+     * The transport's own timeout, which is not what this test is measuring.
+     *
+     * It started at 5 seconds and flaked: on a loaded Windows host the loopback round trip
+     * occasionally exceeded it, and `RuntimeException: Operation timed out after 5008 ms with 0
+     * bytes received` failed a suite that had passed twice. The contract under test is that a
+     * message reaches the bridge and its identifier comes back, not that loopback answers within
+     * five seconds. `HttpTransport` still honours whatever timeout it is given — that behaviour is
+     * proven with FakeHttpClient, where the clock is not a variable.
+     */
+    private const TIMEOUT = 15;
+
     private string $directory;
 
     /** @var resource|null */
@@ -71,7 +83,7 @@ final class HttpTransportRoundTripTest extends TestCase
             new CurlHttpClient(),
             $this->endpoint(),
             self::TOKEN,
-            5,
+            self::TIMEOUT,
             new DateTimeZone('Africa/Addis_Ababa'),
         ))->send($this->message(9_001));
 
@@ -98,7 +110,7 @@ final class HttpTransportRoundTripTest extends TestCase
             new CurlHttpClient(),
             $this->endpoint(),
             self::TOKEN,
-            5,
+            self::TIMEOUT,
             new DateTimeZone('Africa/Addis_Ababa'),
         );
 
@@ -115,7 +127,7 @@ final class HttpTransportRoundTripTest extends TestCase
             new CurlHttpClient(),
             $this->endpoint(),
             'wrong-token',
-            5,
+            self::TIMEOUT,
             new DateTimeZone('Africa/Addis_Ababa'),
         );
 
@@ -208,15 +220,27 @@ final class HttpTransportRoundTripTest extends TestCase
 
         $this->server = $server;
 
-        // Poll rather than sleep: the server needs a moment to bind, and a fixed
-        // sleep is either flaky or slow depending on the machine.
+        // Poll rather than sleep: the server needs a moment to bind, and a fixed sleep is either
+        // flaky or slow depending on the machine.
+        //
+        // The probe is a whole HTTP request, not a bare `fsockopen`. A connect that is closed
+        // without writing anything leaves `php -S` with a half-open connection it is still waiting
+        // on, and on Windows that was enough to stall the next request until the transport's
+        // timeout expired — the test then failed claiming the gateway was unreachable when it was
+        // the probe that had wedged it. Sending a request and reading the status line both proves
+        // the bridge is serving and closes the connection cleanly.
         for ($attempt = 0; $attempt < 100; $attempt++) {
-            $connection = @fsockopen('127.0.0.1', $this->port, $errno, $error, 0.2);
+            $connection = @fsockopen('127.0.0.1', $this->port, $errno, $error, 1.0);
 
             if (is_resource($connection)) {
+                fwrite($connection, "GET / HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+                stream_set_timeout($connection, 2);
+                $statusLine = fgets($connection);
                 fclose($connection);
 
-                return;
+                if (is_string($statusLine) && str_starts_with($statusLine, 'HTTP/')) {
+                    return;
+                }
             }
 
             $status = proc_get_status($server);
