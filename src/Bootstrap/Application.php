@@ -32,6 +32,8 @@ use App\Domain\SaveOperationalAppointment;
 use App\Domain\OutboxRepository;
 use App\Domain\RetentionPolicy;
 use App\Domain\RetentionSchedule;
+use App\Domain\RetentionSweepFactory;
+use App\Domain\RetentionSweepSet;
 use App\Domain\IdempotencyStore;
 use App\Domain\AcknowledgeUrgentCase;
 use App\Domain\AppointmentRepository;
@@ -196,7 +198,8 @@ final class Application implements
     ScheduleWorkspaceFactory,
     DocumentWorkspaceFactory,
     DiagnosticsFactory,
-    ConnectionFactory
+    ConnectionFactory,
+    RetentionSweepFactory
 {
     private ?PDO $pdo = null;
 
@@ -1083,6 +1086,36 @@ final class Application implements
     public function retentionSchedule(): RetentionSchedule
     {
         return new RetentionSchedule($this->config->retentionScheduleActive());
+    }
+
+    /**
+     * The classes one sweep applies to, with the schedule deciding which of them exist.
+     *
+     * This is the wiring `retention:purge` used to build inline, moved here so the command can be
+     * constructed with a fixed set and tested. `$days` overrides the booking class only — the same
+     * scope it had as a console flag — because an override on a legal period is a deliberate act by
+     * an operator, not something a convenience flag should spread to classes Legal has sized.
+     */
+    public function sweep(?int $days): RetentionSweepSet
+    {
+        $schedule = $this->retentionSchedule();
+        $active = $schedule->isActive();
+
+        $bookingDays = $days ?? ($active
+            ? $schedule->daysFor('appointment_and_administrative')
+            : $this->config->retentionDays());
+
+        return new RetentionSweepSet(
+            bookings: new RetentionService($this->retentionRepository(), new RetentionPolicy($bookingDays)),
+            referrals: $this->referralRetention(),
+            notifications: $active ? $this->notificationRetention($schedule->daysFor('notification_and_outbox')) : null,
+            dispatchRuns: $active ? $this->dispatchRunRetention($schedule->daysFor('dispatch_runs')) : null,
+            uploads: $active
+                ? $this->clinicalDocumentRetention($schedule->daysFor('uploaded_clinical_documents'))
+                : null,
+            security: $active ? $this->securityAuditRetention($schedule->daysFor('security_and_audit')) : null,
+            consents: $active ? $this->procedureConsentRetention($schedule->daysFor('clinical_and_procedure')) : null,
+        );
     }
 
     public function referralAccess(): ReferralAccessResolver

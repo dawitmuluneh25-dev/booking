@@ -27,7 +27,7 @@ namespace App\Domain;
  * Batched, and reports `remaining`, so a backlog drains over several runs rather than inside one
  * long-lived transaction.
  */
-final class SecurityAuditRetentionService
+final class SecurityAuditRetentionService implements RetentionSweep
 {
     public function __construct(
         private readonly SecurityAuditRetentionRepository $repository,

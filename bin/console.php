@@ -22,20 +22,19 @@ declare(strict_types=1);
 use App\Bootstrap\Application;
 use App\Bootstrap\Config;
 use App\Bootstrap\ConfigurationCheck;
+use App\Console\ChangeUserAccessCommand;
+use App\Console\Command;
+use App\Console\DemoSeedCommand;
+use App\Console\RetentionPurgeCommand;
+use App\Console\WithdrawContentCommand;
 use App\Database\DemoSeedGuard;
-use App\Database\DemoSeedRefused;
 use App\Database\DemoSeeder;
 use App\Database\Migrator;
-use App\Domain\Actor;
 use App\Domain\AuditAction;
 use App\Domain\AuditEntry;
-use App\Domain\AuthorisationException;
-use App\Domain\ChangeUserAccess;
 use App\Domain\ContentSource;
 use App\Domain\SeedEscalationRegister;
-use App\Domain\UserNotFoundException;
 use App\Domain\ValidationException;
-use App\Domain\WithdrawContent;
 use App\Domain\RetentionPolicy;
 use App\Domain\RetentionService;
 use App\Domain\Role;
@@ -94,6 +93,47 @@ try {
     exit(1);
 }
 
+// Commands are being extracted from the switch below one at a time, and this map is where they
+// land: a command appears here, its `case` and its function are deleted, and the switch shrinks.
+// Destructive commands go first, because their refusals are safety properties and a class can be
+// constructed with in-memory doubles, so the refusal becomes an assertion rather than a procedure.
+/** @var array<string, \Closure(Application): Command> $extracted */
+$extracted = [
+    'content:withdraw' => static fn (Application $app): Command => new WithdrawContentCommand(
+        $app->users(),
+        $app->content(),
+    ),
+    'user:deactivate' => static fn (Application $app): Command => new ChangeUserAccessCommand(
+        $app->users(),
+        $app->auditTrail(),
+        $app->transaction(),
+        false,
+    ),
+    'user:reactivate' => static fn (Application $app): Command => new ChangeUserAccessCommand(
+        $app->users(),
+        $app->auditTrail(),
+        $app->transaction(),
+        true,
+    ),
+    'retention:purge' => static fn (Application $app): Command => new RetentionPurgeCommand(
+        $app,
+        $app->accountRequests(),
+        $app->accountRequestAttempts(),
+        $app->auditTrail(),
+    ),
+    'demo:seed' => static function (Application $app): Command {
+        $guard = new DemoSeedGuard($app->config()->environment());
+
+        // The seeder takes the same guard, so the environment is checked once and the check that
+        // the command performed is the check the seeder relies on.
+        return new DemoSeedCommand($guard, new DemoSeeder($app, $guard), stream_isatty(STDIN));
+    },
+];
+
+if (isset($extracted[$command])) {
+    exit($extracted[$command]($app)->execute($options));
+}
+
 switch ($command) {
     case 'doctor':
         exit(doctor($app));
@@ -128,12 +168,6 @@ switch ($command) {
     case 'user:reset-token':
         exit(issueResetToken($app, $options));
 
-    case 'user:deactivate':
-        exit(changeUserAccess($app, false, $options));
-
-    case 'user:reactivate':
-        exit(changeUserAccess($app, true, $options));
-
     case 'outbox:list':
         exit(listOutbox($app));
 
@@ -164,20 +198,11 @@ switch ($command) {
     case 'retention:plan':
         exit(retentionPlan($app));
 
-    case 'retention:purge':
-        exit(retentionPurge($app, $options));
-
     case 'accounts:requests':
         exit(listAccountRequests($app, $options));
 
-    case 'demo:seed':
-        exit(demoSeed($app, $options));
-
     case 'content:sync':
         exit(syncContent($app));
-
-    case 'content:withdraw':
-        exit(withdrawContent($app, $options));
 
     case 'escalation:seed-register':
         exit(seedEscalationRegister($app));
@@ -408,96 +433,6 @@ function syncContent(Application $app): int
     }
 
     return $failures === 0 ? 0 : 1;
-}
-
-/**
- * Take a published page down, addressed by its content key.
- *
- * Publishing is an approval act and so is withdrawing, so this names the person who decided it
- * (`--actor`) and refuses to run without `--yes`. The alternative — a human logging into
- * /admin/content to click a button — is the right path when a human is available; this exists for
- * the case where a decision has already been recorded and the deployed state contradicts it, which
- * is exactly how HR-ENG-DEC-R1-003 D-03 arrived: the decision was made on 22 November and the page
- * stayed live.
- *
- * The page is not deleted. It keeps its words, its approver and its dates, and gains the time and
- * the person who took it down, because the question after a withdrawal is "what did we show, and
- * until when?"
- *
- * @param array<int, string> $options Arguments after the command name.
- */
-function withdrawContent(Application $app, array $options): int
-{
-    $positional = array_values(array_filter(
-        $options,
-        static fn (string $option): bool => !str_starts_with($option, '--'),
-    ));
-
-    $actorEmail = '';
-    $confirmed = false;
-
-    foreach ($options as $option) {
-        if (str_starts_with($option, '--actor=')) {
-            $actorEmail = substr($option, 8);
-        }
-
-        if ($option === '--yes') {
-            $confirmed = true;
-        }
-    }
-
-    if ($positional === [] || $actorEmail === '') {
-        fwrite(STDERR, "Usage: content:withdraw <content-key> --actor=<email> --yes\n");
-
-        return 1;
-    }
-
-    if (!$confirmed) {
-        fwrite(STDERR, "Refusing without --yes: this changes what the public site shows.\n");
-
-        return 1;
-    }
-
-    $credentials = $app->users()->findCredentialsByEmail(Auth::normalizeEmail($actorEmail));
-
-    if ($credentials === null) {
-        fwrite(STDERR, "No such actor: {$actorEmail}\n");
-
-        return 1;
-    }
-
-    if (!$credentials['user']->active) {
-        fwrite(STDERR, "The actor account is suspended, so it cannot withdraw anything.\n");
-
-        return 1;
-    }
-
-    $actor = new Actor($credentials['user']->id, $credentials['user']->role);
-    $withdraw = new WithdrawContent($app->content());
-
-    try {
-        $page = $withdraw->executeByKey($actor, $positional[0]);
-    } catch (AuthorisationException $exception) {
-        fwrite(STDERR, "{$credentials['user']->email} may not withdraw content: " . $exception->getMessage() . "\n");
-
-        return 1;
-    } catch (ValidationException $exception) {
-        fwrite(STDERR, implode(' ', $exception->errors) . "\n");
-
-        return 1;
-    }
-
-    printf(
-        "Withdrawn: %s version %s (%s), by %s at %s.\n",
-        $page->contentKey,
-        $page->version,
-        $page->language,
-        $credentials['user']->email,
-        $page->withdrawnAtUtc ?? 'unknown',
-    );
-    echo "The record is kept. The public route now answers as though the page does not exist.\n";
-
-    return 0;
 }
 
 /**
@@ -1502,79 +1437,6 @@ function listUsers(Application $app): int
 }
 
 /**
- * Suspend or restore an account. `--actor` is required rather than defaulted, because
- * a suspension has to name the person who decided it — "cli" is not a name an auditor
- * can follow up.
- *
- * @param array<int, string> $options Arguments after the command name.
- */
-function changeUserAccess(Application $app, bool $active, array $options): int
-{
-    $verb = $active ? 'reactivate' : 'deactivate';
-    $positional = array_values(array_filter(
-        $options,
-        static fn (string $option): bool => !str_starts_with($option, '--'),
-    ));
-
-    if ($positional === []) {
-        fwrite(STDERR, "Usage: user:$verb <email> --actor=<email>\n");
-
-        return 1;
-    }
-
-    $actorEmail = '';
-    foreach ($options as $option) {
-        if (str_starts_with($option, '--actor=')) {
-            $actorEmail = substr($option, 8);
-        }
-    }
-
-    if ($actorEmail === '') {
-        fwrite(STDERR, "--actor=<email> is required: a suspension has to name who decided it.\n");
-
-        return 1;
-    }
-
-    $actorCredentials = $app->users()->findCredentialsByEmail(Auth::normalizeEmail($actorEmail));
-
-    if ($actorCredentials === null) {
-        fwrite(STDERR, "No such actor: $actorEmail\n");
-
-        return 1;
-    }
-
-    if (!$actorCredentials['user']->active) {
-        // A suspended account cannot suspend anybody; that is the point of suspending it.
-        fwrite(STDERR, "The actor account is suspended.\n");
-
-        return 1;
-    }
-
-    $targetCredentials = $app->users()->findCredentialsByEmail(Auth::normalizeEmail($positional[0]));
-
-    if ($targetCredentials === null) {
-        fwrite(STDERR, "No such user: {$positional[0]}\n");
-
-        return 1;
-    }
-
-    $actor = new Actor($actorCredentials['user']->id, $actorCredentials['user']->role);
-    $command = new ChangeUserAccess($app->users(), $app->auditTrail(), $app->transaction());
-
-    try {
-        $user = $command->execute($actor, $targetCredentials['user']->id, $active);
-    } catch (AuthorisationException | UserNotFoundException $exception) {
-        fwrite(STDERR, $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    printf("%s  #%d  %s  (%s)\n", $active ? 'restored' : 'suspended', $user->id, $user->email, $user->role->value);
-
-    return 0;
-}
-
-/**
  * @param array<int, string> $options Arguments after the command name.
  */
 function issueResetToken(Application $app, array $options): int
@@ -2080,242 +1942,6 @@ function retentionScheduleReport(Application $app): void
     echo 'These are known and recorded in docs/operations/retention-validation.md; they are not a'
         . ' code defect to fix silently, because the period is a legal decision.' . PHP_EOL;
 }
-
-/**
- * @param array<int, string> $options Arguments after the command name.
- */
-function retentionPurge(Application $app, array $options): int
-{
-    $confirmed = in_array('--yes', $options, true);
-    $batch = 500;
-
-    foreach ($options as $option) {
-        if (str_starts_with($option, '--limit=')) {
-            $batch = max(1, min((int) substr($option, 8), 5000));
-        }
-    }
-
-    try {
-        $service = retentionService($app, $options);
-        $referralService = $app->referralRetention();
-
-        // Same rule as the plan: the notification class exists only under an active schedule. When it
-        // is inactive the sweep is exactly what it was before this code — bookings and referrals on one
-        // window — so nothing about the old behaviour changes behind an operator's back.
-        $schedule = $app->retentionSchedule();
-        $notificationService = $schedule->isActive()
-            ? $app->notificationRetention($schedule->daysFor('notification_and_outbox'))
-            : null;
-
-        $dispatchRunService = $schedule->isActive()
-            ? $app->dispatchRunRetention($schedule->daysFor('dispatch_runs'))
-            : null;
-
-        $uploadService = $schedule->isActive()
-            ? $app->clinicalDocumentRetention($schedule->daysFor('uploaded_clinical_documents'))
-            : null;
-
-        // The audit trail and the sign-in attempts. No legal-hold check: that is a decided gap recorded
-        // in retention-validation.md §5d, not an omission to be quietly filled in here.
-        $securityService = $schedule->isActive()
-            ? $app->securityAuditRetention($schedule->daysFor('security_and_audit'))
-            : null;
-
-        // Procedure consents: redaction, not deletion, on the 1,825-day class period. The row keeps the
-        // attestation, the outcome and the dates so "was this consented to" stays answerable; the name
-        // and the discussion text do not survive.
-        $consentService = $schedule->isActive()
-            ? $app->procedureConsentRetention($schedule->daysFor('clinical_and_procedure'))
-            : null;
-
-        if (!$confirmed) {
-            $plan = $service->plan();
-            $referrals = $referralService->plan();
-            $notifications = $notificationService?->plan();
-
-            printf(
-                "dry run: %d booking(s) and %d referral(s) would be redacted (retention %d days, cutoff %s)\n",
-                $plan['eligible'],
-                $referrals['eligible'],
-                $plan['days'],
-                $plan['cutoff'],
-            );
-
-            if ($notifications !== null) {
-                printf(
-                    "         %d outbox row(s) would be retired (%d days, cutoff %s)\n",
-                    $notifications['eligible'],
-                    $notifications['days'],
-                    $notifications['cutoff'],
-                );
-            }
-
-            if ($dispatchRunService !== null) {
-                $dispatchRuns = $dispatchRunService->plan();
-
-                printf(
-                    "         %d dispatch run row(s) would be removed (%d days, cutoff %s)\n",
-                    $dispatchRuns['eligible'],
-                    $dispatchRuns['days'],
-                    $dispatchRuns['cutoff'],
-                );
-            }
-
-            if ($uploadService !== null) {
-                $uploads = $uploadService->plan();
-
-                printf(
-                    "         %d uploaded document(s) would be redacted and removed (%d days, cutoff %s)\n",
-                    $uploads['eligible'],
-                    $uploads['days'],
-                    $uploads['cutoff'],
-                );
-            }
-
-            if ($securityService !== null) {
-                $security = $securityService->plan();
-
-                foreach ($security['by_table'] as $table => $rows) {
-                    printf(
-                        "         %d %s row(s) would be removed (%d days, cutoff %s)\n",
-                        $rows,
-                        str_replace('_', ' ', $table),
-                        $security['days'],
-                        $security['cutoff'],
-                    );
-                }
-            }
-
-            if ($consentService !== null) {
-                $consents = $consentService->plan();
-
-                printf(
-                    "         %d procedure consent(s) would be redacted (%d days, cutoff %s)\n",
-                    $consents['eligible'],
-                    $consents['days'],
-                    $consents['cutoff'],
-                );
-            }
-
-            echo "Nothing changed. Re-run with --yes to redact." . PHP_EOL;
-
-            return 1;
-        }
-
-        $result = $service->purge('cli:retention', $batch);
-        $documentResult = $referralService->purge('cli:retention', $batch);
-        $notificationResult = $notificationService?->purge('cli:retention', $batch);
-        $dispatchRunResult = $dispatchRunService?->purge('cli:retention', $batch);
-        $uploadResult = $uploadService?->purge('cli:retention', $batch);
-        $securityResult = $securityService?->purge('cli:retention', $batch);
-        $consentResult = $consentService?->purge('cli:retention', $batch);
-    } catch (Throwable $exception) {
-        fwrite(STDERR, 'Retention failed: ' . $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    printf(
-        "redacted %d booking(s) in %d batch(es), cutoff %s\n",
-        $result['redacted'],
-        $result['batches'],
-        $result['cutoff'],
-    );
-    printf(
-        "redacted %d referral(s) and removed %d document file(s)\n",
-        $documentResult['referrals'],
-        $documentResult['documents'],
-    );
-
-    if ($notificationResult !== null) {
-        printf(
-            "retired %d outbox row(s) in %d batch(es), cutoff %s\n",
-            $notificationResult['redacted'],
-            $notificationResult['batches'],
-            $notificationResult['cutoff'],
-        );
-    }
-
-    if ($dispatchRunResult !== null) {
-        printf(
-            "removed %d dispatch run row(s) in %d batch(es), cutoff %s\n",
-            $dispatchRunResult['removed'],
-            $dispatchRunResult['batches'],
-            $dispatchRunResult['cutoff'],
-        );
-    }
-
-    if ($securityResult !== null) {
-        // One line per table rather than a sentence naming two: the class gained a third table on
-        // 27 November 2026, and a hand-written sentence is how a counter goes missing from the report
-        // that is supposed to account for it.
-        foreach ($securityResult['by_table'] as $table => $rows) {
-            printf(
-                "removed %d %s row(s) (%d batch(es), cutoff %s)\n",
-                $rows,
-                str_replace('_', ' ', $table),
-                $securityResult['batches'],
-                $securityResult['cutoff'],
-            );
-        }
-    }
-
-    if ($consentResult !== null) {
-        printf(
-            "redacted %d procedure consent(s) in %d batch(es), cutoff %s\n",
-            $consentResult['redacted'],
-            $consentResult['batches'],
-            $consentResult['cutoff'],
-        );
-    }
-
-    if ($uploadResult !== null) {
-        printf(
-            "redacted %d uploaded document(s), removed %d file(s), cutoff %s\n",
-            $uploadResult['documents'],
-            $uploadResult['files'],
-            $uploadResult['cutoff'],
-        );
-    }
-
-    // The account-request queue is not clinical, so it does not follow the clinical
-    // retention window: an applicant nobody answered is expired after 60 days, and
-    // the counter rows behind the public form's rate cap after one day. Both are
-    // hygiene, and both would otherwise grow without limit on an unattended host.
-    $requestsExpired = $app->accountRequests()->expirePendingOlderThan(
-        gmdate('Y-m-d H:i:s', time() - (60 * 86400)),
-    );
-    $attemptsRemoved = $app->accountRequestAttempts()->purgeOlderThan(
-        gmdate('Y-m-d H:i:s', time() - 86400),
-    );
-
-    printf(
-        "expired %d unanswered account request(s); removed %d rate-limit counter row(s)\n",
-        $requestsExpired,
-        $attemptsRemoved,
-    );
-
-    if ($requestsExpired > 0) {
-        $app->auditTrail()->record(new AuditEntry(
-            action: AuditAction::AccountRequestExpired,
-            objectType: 'account_request',
-            objectRef: 'batch',
-            after: ['expired' => $requestsExpired, 'after_days' => 60],
-        ));
-    }
-
-    if (
-        $result['remaining']
-        || $documentResult['remaining']
-        || ($securityResult['remaining'] ?? false)
-        || ($consentResult['remaining'] ?? false)
-    ) {
-        echo "More rows remain; run the command again." . PHP_EOL;
-    }
-
-    return 0;
-}
-
 /**
  * The referring-account queue, from the console.
  *
@@ -2373,94 +1999,6 @@ function listAccountRequests(Application $app, array $options): int
     }
 
     echo PHP_EOL . 'Decide them at /admin/account-requests.' . PHP_EOL;
-
-    return 0;
-}
-
-/**
- * @param array<int, string> $options Arguments after the command name.
- */
-function demoSeed(Application $app, array $options): int
-{
-    $guard = new DemoSeedGuard($app->config()->environment());
-
-    // The environment is checked before the password is generated, before the
-    // database is opened, and before anything is printed that looks like progress.
-    try {
-        $guard->requirePermittedEnvironment();
-    } catch (DemoSeedRefused $refusal) {
-        fwrite(STDERR, $refusal->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    $password = null;
-
-    foreach ($options as $option) {
-        if (str_starts_with($option, '--password=')) {
-            $password = substr($option, 11);
-        }
-    }
-
-    $confirmed = in_array('--yes', $options, true);
-
-    if (!$confirmed) {
-        if (!stream_isatty(STDIN)) {
-            fwrite(STDERR, DemoSeedRefused::unconfirmed()->getMessage() . PHP_EOL);
-
-            return 1;
-        }
-
-        echo 'This writes fictional patients into the database configured in .env.' . PHP_EOL;
-        echo "Type 'seed' to continue: ";
-
-        $answer = fgets(STDIN);
-        $confirmed = is_string($answer) && trim($answer) === 'seed';
-
-        if (!$confirmed) {
-            echo 'Cancelled. Nothing was written.' . PHP_EOL;
-
-            return 1;
-        }
-    }
-
-    $generated = $password === null;
-    $password ??= generatePassword();
-
-    try {
-        $report = (new DemoSeeder($app, $guard))->seed($password);
-    } catch (DemoSeedRefused $refusal) {
-        fwrite(STDERR, $refusal->getMessage() . PHP_EOL);
-
-        return 1;
-    } catch (Throwable $exception) {
-        fwrite(STDERR, 'The demo seed failed and rolled back: ' . $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    if (!$report->seeded()) {
-        echo 'The demo dataset is already present; nothing was changed.' . PHP_EOL;
-
-        return 0;
-    }
-
-    printf(
-        "seeded %d user(s), %d resource(s), %d referral(s), %d appointment(s), %d urgent case(s)\n",
-        $report->users,
-        $report->resources,
-        $report->referrals,
-        $report->appointments,
-        $report->urgentCases,
-    );
-
-    echo "sign in as admin@demo.invalid, staff@demo.invalid, radiologist@demo.invalid," . PHP_EOL;
-    echo "physician@demo.invalid or coordinator@demo.invalid" . PHP_EOL;
-
-    if ($generated) {
-        echo "password: {$password}" . PHP_EOL;
-        echo 'Every demo account shares it. It is shown once and stored nowhere.' . PHP_EOL;
-    }
 
     return 0;
 }

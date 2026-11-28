@@ -16,7 +16,7 @@ namespace App\Domain;
  * Batched, and reports `remaining`, so a host with a large backlog is emptied over several runs rather
  * than inside one transaction that could hold a lock past the request budget.
  */
-final class DispatchRunRetentionService
+final class DispatchRunRetentionService implements RetentionSweep
 {
     public function __construct(
         private readonly DispatchRunRetentionRepository $repository,

@@ -16,7 +16,7 @@ namespace App\Domain;
  * `maxBatches` rather than holding one long transaction, and reports `remaining` so an operator can run
  * it again instead of guessing.
  */
-final class NotificationRetentionService
+final class NotificationRetentionService implements RetentionSweep
 {
     public function __construct(
         private readonly NotificationRetentionRepository $repository,

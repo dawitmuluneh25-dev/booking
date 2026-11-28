@@ -21,7 +21,7 @@ namespace App\Domain;
  *
  * Batched, and reports `remaining`, so a backlog drains over several runs.
  */
-final class ProcedureConsentRetentionService
+final class ProcedureConsentRetentionService implements RetentionSweep
 {
     public function __construct(
         private readonly ProcedureConsentRetentionRepository $repository,

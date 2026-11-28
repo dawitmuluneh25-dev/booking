@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain;
 
 use App\Security\PasswordHasher;
+use App\Support\GeneratedPassword;
 
 /**
  * Provision a staff account.
@@ -19,8 +20,6 @@ use App\Security\PasswordHasher;
  */
 final class CreateUserAccount
 {
-    private const ALPHABET = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
     public function __construct(
         private readonly UserRepository $users,
         private readonly PasswordHasher $hasher,
@@ -103,14 +102,10 @@ final class CreateUserAccount
     /** Long enough for the policy, and readable when dictated over the phone. */
     private function temporaryPassword(): string
     {
-        $password = '';
-        $max = strlen(self::ALPHABET) - 1;
-
-        for ($i = 0; $i < PasswordHasher::MIN_LENGTH + 4; $i++) {
-            $password .= self::ALPHABET[random_int(0, $max)];
-        }
-
-        return $password;
+        // Four characters over the minimum, so a password generated here cannot be one the login
+        // form then refuses. The alphabet and the CSPRNG live in one place now: this class and the
+        // console both invented passwords, and two copies of a character set is how they drift.
+        return GeneratedPassword::make(PasswordHasher::MIN_LENGTH + 4);
     }
 
     /** @param array<string, mixed> $input */

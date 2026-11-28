@@ -43,7 +43,7 @@ use RuntimeException;
  * also what makes re-running it safe — "already seeded" is a complete dataset, never
  * a partial one.
  */
-final class DemoSeeder
+final class DemoSeeder implements DemoDataset
 {
     /** RFC 2606 reserves `.invalid`: mail to it fails at the first hop, by design. */
     public const EMAIL_DOMAIN = 'demo.invalid';

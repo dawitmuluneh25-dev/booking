@@ -21,7 +21,7 @@ namespace App\Domain;
  * days while its referral is younger than 2,557 — so the referral is still protected, and redacting it here
  * would destroy a record the schedule says to keep.
  */
-final class ClinicalDocumentRetentionService
+final class ClinicalDocumentRetentionService implements RetentionSweep
 {
     public function __construct(
         private readonly ClinicalDocumentRetentionRepository $repository,

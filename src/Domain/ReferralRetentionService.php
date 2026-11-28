@@ -20,7 +20,7 @@ use Throwable;
  * redacted record whose file is still lying in private storage with no way to
  * find it again.
  */
-final class ReferralRetentionService
+final class ReferralRetentionService implements RetentionSweep
 {
     public function __construct(
         private readonly ReferralRetentionRepository $repository,

@@ -11,7 +11,7 @@ namespace App\Domain;
  * host with a 30-second request/CLI budget; the loop simply continues on the
  * next run if the batch ceiling is reached.
  */
-final class RetentionService
+final class RetentionService implements RetentionSweep
 {
     public function __construct(
         private readonly RetentionRepository $repository,
