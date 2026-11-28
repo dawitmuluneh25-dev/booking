@@ -181,11 +181,12 @@ final class ReleaseGatesTest extends TestCase
 
         self::assertSame('met', $gate['state']);
         self::assertStringContainsString('Gemechisa Dalu', $gate['detail']);
-        // Met is not the same as clean: the remaining unswept class stays named in the row so a green
-        // gate cannot be read as "retention is finished". `security_and_audit` left this sentence on
-        // 26 November 2026 when its sweep landed; a row that still listed it would be describing a gap
-        // that no longer exists.
+        // Met is not the same as silent: the row still names the class that closed last, so a reader can
+        // see when the last gap was shut rather than having to trust that there never was one.
+        // `security_and_audit` left this sentence on 26 November 2026 and `clinical_and_procedure` on
+        // 27 November 2026; a row that still described either as a gap would be out of date.
         self::assertStringContainsString('clinical_and_procedure', $gate['detail']);
+        self::assertStringNotContainsString('no sweep', $gate['detail']);
         self::assertStringNotContainsString('security_and_audit', $gate['detail']);
     }
 

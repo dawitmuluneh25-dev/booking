@@ -12,8 +12,10 @@ use App\Database\DemoSeeder;
 use App\Database\Migrator;
 use PDO;
 use PDOException;
+use PHPUnit\Framework\Attributes\Medium;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Tests\Support\ReleasesDatabase;
 
 /**
  * Proves the claim the backlog makes for this command: an empty database becomes a
@@ -29,8 +31,11 @@ use RuntimeException;
  * keeps the developer's environment untouched, and booting from that root means the
  * seeder sees the database it is actually writing to.
  */
+#[Medium]
 final class DemoSeedTest extends TestCase
 {
+    use ReleasesDatabase;
+
     /** Provisioned with full privileges by `.tools/bootstrap.sql`. */
     private const SCRATCH_DATABASE = 'booking_app_migration_test';
 
@@ -120,7 +125,53 @@ final class DemoSeedTest extends TestCase
             self::markTestSkipped('MySQL is not reachable for the demo seed test: ' . self::$unavailableReason);
         }
 
+        // Two connections reach this schema: the scratch handle and the application's. Either one
+        // left inside a transaction makes the truncate below wait for a metadata lock — the failure
+        // that stopped the suite at test 1,037. Clearing it here means the truncate runs on a quiet
+        // schema; `tearDown` is what reports the leak, so this branch only exists for a test that
+        // failed before its own tearDown ran.
+        $this->releaseLeakedTransactions('setUp');
+
         self::emptyAllTables(self::pdo());
+    }
+
+    protected function tearDown(): void
+    {
+        if (!self::$available) {
+            return;
+        }
+
+        $this->releaseLeakedTransactions('tearDown');
+    }
+
+    /**
+     * Rolls back an open transaction on either connection, and fails when it found one.
+     *
+     * The seed writes through the application's connection inside `Transaction::run()`, so an open
+     * transaction after a test means a commit path did not finish. Silently rolling it back would
+     * hide that; the assertion is the point of the trait.
+     */
+    private function releaseLeakedTransactions(string $phase): void
+    {
+        $leaked = [];
+
+        if (self::$application !== null && $this->rollBackBeforeRelease(self::$application->pdo())) {
+            $leaked[] = 'the application connection';
+        }
+
+        if ($this->rollBackBeforeRelease(self::$pdo)) {
+            $leaked[] = 'the scratch connection';
+        }
+
+        if ($leaked === []) {
+            return;
+        }
+
+        self::fail(
+            'A transaction was still open in ' . $phase . ' on ' . implode(' and ', $leaked)
+            . '. An open transaction holds a metadata lock, so the next truncate would have blocked'
+            . ' rather than failed. Find whoever opened it and close it in the same scope.'
+        );
     }
 
     /**

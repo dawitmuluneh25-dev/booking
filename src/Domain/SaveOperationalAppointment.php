@@ -56,10 +56,12 @@ final class SaveOperationalAppointment
         $holder = $this->nullableText($input, 'holder');
         $deputy = $this->nullableText($input, 'deputy');
 
+        // Vacant is legal, and `min`/`max` already skip an empty value — so no `nullable` rule is
+        // needed, and none is available: the validator has no such rule and now throws on one it
+        // does not know. The rule set says exactly what it enforces: length, when a name is present.
         $errors = $this->validator->validate(
             ['holder' => $holder ?? '', 'deputy' => $deputy ?? ''],
-            // `nullable` because vacant is legal: the rule is about length when a name is present.
-            ['holder' => 'nullable|min:2|max:120', 'deputy' => 'nullable|min:2|max:120'],
+            ['holder' => 'min:2|max:120', 'deputy' => 'min:2|max:120'],
         );
 
         if ($holder !== null && $deputy !== null && $holder === $deputy) {

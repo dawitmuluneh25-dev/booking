@@ -45,7 +45,15 @@ final class ProductionRedirectMapTest extends TestCase
     private const SERVED_BY_THE_APPLICATION = ['/privacy', '/booking-policy', '/referral-guidance'];
 
     /**
-     * @return list<array{line: int, pattern: string, target: string, flags: string}>
+     * Every `RewriteRule`, with the `RewriteCond` lines that guard it.
+     *
+     * The conditions are read because a rule cannot be judged without them. Apache applies a
+     * condition to the rule that follows it, so `RewriteRule ^ https://... [R=301,L]` means one
+     * thing under `RewriteCond %{HTTPS} !=on` (send plain HTTP to HTTPS) and something else
+     * entirely with no condition (send everything, forever). A parser that drops conditions has to
+     * guess, and guessing is what made the HTTPS rule look like a redirect map entry.
+     *
+     * @return list<array{line: int, pattern: string, target: string, flags: string, conditions: list<string>}>
      */
     private static function rules(): array
     {
@@ -54,9 +62,21 @@ final class ProductionRedirectMapTest extends TestCase
         self::assertIsArray($lines, 'The production redirect map must be readable.');
 
         $rules = [];
+        $conditions = [];
 
         foreach ($lines as $index => $line) {
+            if (preg_match('/^\s*RewriteCond\s+(.+?)\s*$/', $line, $condition) === 1) {
+                $conditions[] = $condition[1];
+                continue;
+            }
+
             if (preg_match('/^\s*RewriteRule\s+(\S+)\s+(\S+)(?:\s+(\[[^\]]*\]))?\s*$/', $line, $m) !== 1) {
+                // Any other line ends a run of conditions. A `RewriteCond` with no rule under it is
+                // an error Apache would refuse at startup, not something to carry forward.
+                if (trim($line) !== '' && !str_starts_with(ltrim($line), '#')) {
+                    $conditions = [];
+                }
+
                 continue;
             }
 
@@ -65,24 +85,53 @@ final class ProductionRedirectMapTest extends TestCase
                 'pattern' => $m[1],
                 'target' => $m[2],
                 'flags' => $m[3] ?? '',
+                'conditions' => $conditions,
             ];
+
+            $conditions = [];
         }
 
         return $rules;
     }
 
     /**
-     * Only the rules that actually redirect. The front-controller rule (`^`) matches
-     * every path there is, so a naive scan would "find" it for `/privacy` and report
-     * a shadowing that does not exist.
+     * Whether a rule chooses a transport rather than a path.
      *
-     * @return list<array{line: int, pattern: string, target: string, flags: string}>
+     * Such a rule matches every path (`^`) and is only reached when the connection is not already
+     * secure, so it neither shadows a page nor belongs in the legacy redirect map. It is still
+     * asserted separately: a file that lost it would serve the whole site over HTTP while the
+     * application sets `Secure` on the session cookie, which is a broken session for every visitor.
+     *
+     * @param array{line: int, pattern: string, target: string, flags: string, conditions: list<string>} $rule
+     */
+    private static function isTransportRedirect(array $rule): bool
+    {
+        if ($rule['pattern'] !== '^') {
+            return false;
+        }
+
+        foreach ($rule['conditions'] as $condition) {
+            if (str_contains($condition, '%{HTTPS}')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Only the rules that redirect *a path*. The front-controller rule (`^`) matches every path
+     * there is, and the HTTPS rule matches every path on plain HTTP, so a naive scan would "find"
+     * either of them for `/privacy` and report a shadowing that does not exist.
+     *
+     * @return list<array{line: int, pattern: string, target: string, flags: string, conditions: list<string>}>
      */
     private static function redirectRules(): array
     {
         return array_values(array_filter(
             self::rules(),
-            static fn (array $rule): bool => str_contains($rule['flags'], 'R='),
+            static fn (array $rule): bool => str_contains($rule['flags'], 'R=')
+                && !self::isTransportRedirect($rule),
         ));
     }
 
@@ -181,6 +230,46 @@ final class ProductionRedirectMapTest extends TestCase
                 'The rule for ' . $legacy . ' sits after the front controller, so it never runs.',
             );
         }
+    }
+
+    /**
+     * The one rule that is not about paths at all, and the reason it has to be first.
+     *
+     * `SESSION_SECURE` in production means the browser will not send the session cookie over plain
+     * HTTP — so without this redirect every visitor who types the bare domain gets a site that
+     * cannot hold a session, and the login form appears to do nothing. It must run before the legacy
+     * redirects so a bookmarked `http://` link is upgraded rather than answered insecurely.
+     *
+     * Asserted rather than left to a comment, because deleting these three lines is a change that
+     * breaks nothing in CI and everything in production.
+     */
+    public function testTheApplicationForcesHttpsBeforeAnythingElse(): void
+    {
+        $rules = self::rules();
+        $transport = array_values(array_filter($rules, self::isTransportRedirect(...)));
+
+        self::assertCount(
+            1,
+            $transport,
+            'Expected exactly one HTTPS redirect guarded by %{HTTPS}. None means the site serves plain'
+                . ' HTTP and cannot keep a session; more than one means two rules disagree.',
+        );
+
+        $rule = $transport[0];
+
+        self::assertSame('^', $rule['pattern'], 'The HTTPS rule must match every path.');
+        self::assertStringContainsString(
+            'https://',
+            $rule['target'],
+            'The HTTPS rule must send the visitor to an https:// URL, not back to the same scheme.',
+        );
+        self::assertStringContainsString('R=301', $rule['flags'], 'The upgrade must be permanent.');
+        self::assertStringContainsString('L', $rule['flags'], 'The upgrade must stop processing.');
+        self::assertSame(
+            $rules[0]['line'],
+            $rule['line'],
+            'The HTTPS rule must be the first RewriteRule, or a legacy redirect answers plain HTTP first.',
+        );
     }
 
     /**

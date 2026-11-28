@@ -30,6 +30,9 @@ Thumbs.db
 # Artifacts
 /build/
 /coverage/
+# PHPUnit writes this to the working directory when a run is started with --do-not-cache-result,
+# which is what CI does. It is a cache keyed by machine, never a source file.
+/.phpunit.result.cache
 *.log
 *.sql.gz
 

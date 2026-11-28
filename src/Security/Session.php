@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Security;
 
 use App\Bootstrap\Config;
+use RuntimeException;
 
 /**
  * Native PHP session with hardened cookie defaults.
@@ -24,6 +25,19 @@ final class Session
         $secure = $config->sessionSecure();
         if (!$secure && isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== '' && $_SERVER['HTTPS'] !== 'off') {
             $secure = true;
+        }
+
+        // In production an insecure cookie is a configuration error, not a trade-off. The session
+        // cookie is the only thing standing between a request and a patient's record; over plain
+        // HTTP it is readable by anything on the path, and the browser will happily send it to an
+        // `http://` link to the same host. `Application::boot()` already refuses this combination,
+        // so reaching here means a caller started a session without the composition root — which is
+        // itself the bug worth stopping for.
+        if (!$secure && $config->isProduction()) {
+            throw new RuntimeException(
+                'Refusing to start an insecure session in production: set SESSION_SECURE=true and serve'
+                . ' the application over HTTPS.'
+            );
         }
 
         session_set_cookie_params([

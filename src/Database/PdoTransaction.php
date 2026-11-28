@@ -71,17 +71,48 @@ final class PdoTransaction implements Transaction
         $this->depth++;
     }
 
+    /**
+     * Closes this scope, and the transaction with it when it is the outermost one.
+     *
+     * The depth is left where it is until the statement has actually succeeded. Decrementing
+     * first meant that a `commit()` which threw — a deadlock found at commit time is the real
+     * case, and so is a dropped connection — left the counter at zero while MySQL still held the
+     * transaction open. The next `run()` on the same instance then believed it was starting a new
+     * transaction, `begin()` refused because one was still open, and the failure surfaced as
+     * "already open outside the unit of work" at a call site with nothing to do with the deadlock.
+     *
+     * A failed commit is unwound rather than retried. MySQL has already rolled the transaction
+     * back itself in the deadlock case, and in the connection case there is nothing left to
+     * commit; either way the caller is told, because work it believed was durable is not.
+     */
     private function commit(): void
     {
-        $this->depth--;
-
-        if ($this->depth > 0) {
-            $this->pdo->exec('RELEASE SAVEPOINT ' . $this->savepoint($this->depth));
+        if ($this->depth > 1) {
+            $this->pdo->exec('RELEASE SAVEPOINT ' . $this->savepoint($this->depth - 1));
+            $this->depth--;
 
             return;
         }
 
-        $this->pdo->commit();
+        try {
+            $this->pdo->commit();
+        } catch (Throwable $exception) {
+            try {
+                $this->rollback();
+            } catch (Throwable) {
+                // Best effort. The transaction is already lost, and the exception worth following
+                // is the one the commit raised: a secondary failure here would replace the
+                // deadlock that caused it with a symptom.
+            }
+
+            // Whatever the rollback managed, this scope is over. Leaving the depth at one would
+            // make every later call on this instance fail for a reason that has already passed.
+            $this->depth = 0;
+
+            throw $exception;
+        }
+
+        $this->depth = 0;
     }
 
     private function rollback(): void

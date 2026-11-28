@@ -1,0 +1,45 @@
+# Dependabot for the two dependency surfaces this repository has.
+#
+# There are no runtime Composer packages, so the `composer` entry is about the dev toolchain —
+# PHPStan, PHPUnit, PHPCS and their transitive dependencies. Those run on every pull request and in
+# the release gate, so a compromised or vulnerable one is not academic.
+#
+# `github-actions` is the surface people forget: the workflow pins actions by tag (`@v4`), and a tag
+# is mutable. Dependabot updates keep the pinned versions current without turning on a security
+# advisory first.
+#
+# Weekly, grouped, and limited to direct dependencies by default: this is a small application whose
+# toolchain changes rarely, and a stream of individual PRs for transitive patch bumps would be
+# closed without reading, which is worse than no automation.
+version: 2
+
+updates:
+  - package-ecosystem: "composer"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Africa/Addis_Ababa"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      dev-toolchain:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:15"
+      timezone: "Africa/Addis_Ababa"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns:
+          - "*"

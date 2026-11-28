@@ -10,71 +10,83 @@ use App\Domain\BookingStatus;
 use App\Domain\InvalidTransitionException;
 use App\Domain\OutboundMessage;
 use App\Domain\SlotUnavailableException;
+use App\Domain\Transaction;
 use PDO;
 use PDOException;
-use Throwable;
 
 final class PdoBookingRepository implements BookingRepository
 {
-    public function __construct(private readonly PDO $pdo)
-    {
+    /**
+     * The unit of work is injected rather than opened here.
+     *
+     * `create()` and `transition()` both began their own transaction with `beginTransaction()`. That
+     * works for a single call and refuses to compose: `PdoTransaction::begin()` throws when the
+     * connection is already inside a transaction, so any caller that wanted to record a booking and
+     * something else atomically got "A database transaction is already open outside the unit of
+     * work" instead. Sharing the unit of work means a booking write can join an outer scope, and
+     * that a nested call becomes a savepoint rather than a second, impossible transaction.
+     */
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly Transaction $transaction,
+    ) {
     }
 
     public function create(Booking $booking, string $slotStartUtc, array $messages = []): void
     {
-        $this->pdo->beginTransaction();
-
         try {
-            $statement = $this->pdo->prepare(
-                'INSERT INTO bookings
-                    (reference, patient_name, patient_phone, service, scheduled_at,
-                     notes, status, created_at, updated_at)
-                 VALUES
-                    (:reference, :patient_name, :patient_phone, :service,
-                     :scheduled_at, :notes, :status, :created_at, :updated_at)'
-            );
-
-            $statement->execute([
-                'reference' => $booking->reference,
-                'patient_name' => $booking->patientName,
-                'patient_phone' => $booking->patientPhone,
-                'service' => $booking->service,
-                'scheduled_at' => $booking->scheduledAtUtc,
-                'notes' => $booking->notes,
-                'status' => $booking->status->value,
-                'created_at' => $booking->createdAtUtc,
-                'updated_at' => $booking->createdAtUtc,
-            ]);
-
-            $bookingId = (int) $this->pdo->lastInsertId();
-
-            $slot = $this->pdo->prepare(
-                'INSERT INTO booking_slots (slot_start, booking_id, created_at)
-                 VALUES (:slot_start, :booking_id, :created_at)'
-            );
-            $slot->execute([
-                'slot_start' => $slotStartUtc,
-                'booking_id' => $bookingId,
-                'created_at' => $booking->createdAtUtc,
-            ]);
-
-            $this->enqueue($bookingId, $messages);
-
-            $this->pdo->commit();
+            $this->transaction->run(function () use ($booking, $slotStartUtc, $messages): void {
+                $this->insert($booking, $slotStartUtc, $messages);
+            });
         } catch (PDOException $exception) {
-            $this->rollback();
-
-            // 1062 = duplicate entry: the slot primary key rejected the claim.
+            // 1062 = duplicate entry: the slot primary key rejected the claim. Mapped here, outside
+            // the scope, so the unit of work has already rolled back (or unwound to its savepoint)
+            // before the caller sees a domain exception it can act on.
             if (($exception->errorInfo[1] ?? null) === 1062) {
                 throw new SlotUnavailableException();
             }
 
             throw $exception;
-        } catch (Throwable $exception) {
-            $this->rollback();
-
-            throw $exception;
         }
+    }
+
+    /** @param list<OutboundMessage> $messages */
+    private function insert(Booking $booking, string $slotStartUtc, array $messages): void
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO bookings
+                (reference, patient_name, patient_phone, service, scheduled_at,
+                 notes, status, created_at, updated_at)
+             VALUES
+                (:reference, :patient_name, :patient_phone, :service,
+                 :scheduled_at, :notes, :status, :created_at, :updated_at)'
+        );
+
+        $statement->execute([
+            'reference' => $booking->reference,
+            'patient_name' => $booking->patientName,
+            'patient_phone' => $booking->patientPhone,
+            'service' => $booking->service,
+            'scheduled_at' => $booking->scheduledAtUtc,
+            'notes' => $booking->notes,
+            'status' => $booking->status->value,
+            'created_at' => $booking->createdAtUtc,
+            'updated_at' => $booking->createdAtUtc,
+        ]);
+
+        $bookingId = (int) $this->pdo->lastInsertId();
+
+        $slot = $this->pdo->prepare(
+            'INSERT INTO booking_slots (slot_start, booking_id, created_at)
+             VALUES (:slot_start, :booking_id, :created_at)'
+        );
+        $slot->execute([
+            'slot_start' => $slotStartUtc,
+            'booking_id' => $bookingId,
+            'created_at' => $booking->createdAtUtc,
+        ]);
+
+        $this->enqueue($bookingId, $messages);
     }
 
     public function findByReference(string $reference): ?Booking
@@ -100,9 +112,7 @@ final class PdoBookingRepository implements BookingRepository
         ?string $reason,
         array $messages = [],
     ): void {
-        $this->pdo->beginTransaction();
-
-        try {
+        $this->transaction->run(function () use ($booking, $target, $actor, $reason, $messages): void {
             $update = $this->pdo->prepare(
                 'UPDATE bookings
                  SET status = :target, updated_at = UTC_TIMESTAMP()
@@ -143,13 +153,7 @@ final class PdoBookingRepository implements BookingRepository
             }
 
             $this->enqueueForReference($booking->reference, $messages);
-
-            $this->pdo->commit();
-        } catch (Throwable $exception) {
-            $this->rollback();
-
-            throw $exception;
-        }
+        });
     }
 
     /** @return list<Booking> */
@@ -247,13 +251,6 @@ final class PdoBookingRepository implements BookingRepository
 
         if ($bookingId > 0) {
             $this->enqueue($bookingId, $messages);
-        }
-    }
-
-    private function rollback(): void
-    {
-        if ($this->pdo->inTransaction()) {
-            $this->pdo->rollBack();
         }
     }
 

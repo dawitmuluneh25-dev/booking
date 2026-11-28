@@ -33,6 +33,20 @@ final class Csrf
         return '<input type="hidden" name="' . self::FIELD . '" value="' . e(self::token()) . '">';
     }
 
+    /**
+     * Discards the current token so the next `token()` call mints a new one.
+     *
+     * Called on sign-in and sign-out. The session id is regenerated at both points to defeat
+     * fixation, but the CSRF token lives in the session and survived that regeneration — so a token
+     * obtained before authentication stayed valid after it, and the value is rendered into every
+     * form on every page. Rotating closes the window between "an attacker saw a pre-auth token" and
+     * "that token now authorises an authenticated action".
+     */
+    public static function rotate(): void
+    {
+        Session::forget(self::SESSION_KEY);
+    }
+
     public static function validate(?string $submitted): bool
     {
         $stored = Session::get(self::SESSION_KEY);

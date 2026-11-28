@@ -39,7 +39,8 @@ final class RetentionCoverage
      * Each value was checked against the repository that does the work:
      * `PdoRetentionRepository` redacts `bookings`; `PdoReferralRetentionRepository`
      * redacts `referrals`, redacts `referral_documents` and deletes their tracking
-     * tokens; `PdoNotificationRetentionRepository` redacts `notification_outbox`.
+     * tokens; `PdoNotificationRetentionRepository` redacts `notification_outbox`;
+     * `PdoProcedureConsentRetentionRepository` redacts `procedure_consents`.
      *
      * @var array<string, string>
      */
@@ -53,7 +54,13 @@ final class RetentionCoverage
         // redacted when their referral was, so they followed the referral's 2,557-day clock and never
         // their own 1,825. `PdoClinicalDocumentRetentionRepository` applies the period directly.
         'uploaded_clinical_documents' => self::ENFORCED,
-        'clinical_and_procedure' => self::DECLARED_ONLY,
+        // Enforced since 27 November 2026. The class was `declared_only` for as long as the question
+        // "what is a procedure record here" was open: `procedures` is a catalogue with no patient in it
+        // and `procedure_milestones` follows its appointment's longer period, so neither could be swept
+        // at this class's 1,825 days. `procedure_consents` is the table that is both procedure-specific
+        // and about a person, and `PdoProcedureConsentRetentionRepository` redacts it in place — the
+        // attestation, outcome and dates stay, the name and free text do not.
+        'clinical_and_procedure' => self::ENFORCED,
         // Enforced since 26 November 2026: `SecurityAuditRetentionService` sweeps `audit_events` on
         // `occurred_at` and `login_attempts` on `created_at` at the class period. `login_attempts` was
         // never purged by anything before this — it was written on every sign-in and read for throttling,
@@ -155,8 +162,10 @@ final class RetentionCoverage
         }
 
         if ($status === self::PARTIAL) {
-            return 'partly applied: referral documents are redacted with their referral,'
-                . ' uploads outside a referral are not';
+            // No class is `partial` today. The previous wording named "uploads outside a referral",
+            // which cannot exist — `referral_documents.referral_id` is NOT NULL. It is replaced with
+            // what the status actually means so a future partial class is described, not mislabelled.
+            return 'partly applied: some of the class is swept and some is not';
         }
 
         return 'period declared, no code applies it — data outlives the schedule';

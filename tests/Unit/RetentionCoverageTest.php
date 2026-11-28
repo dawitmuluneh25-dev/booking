@@ -43,12 +43,15 @@ final class RetentionCoverageTest extends TestCase
 
     public function testADeclaredPeriodWithNoCodeIsReportedAsSuch(): void
     {
-        // `clinical_and_procedure` is the remaining example: it has a period and no code path applies it.
-        // `security_and_audit` held this role until 26 November 2026, when its sweep was written.
-        $rows = RetentionCoverage::gaps(['clinical_and_procedure' => 1825]);
+        // A class the schedule declares but `ENFORCEMENT` does not know about is `declared_only` — that
+        // is the default, and it is what makes forgetting to register a new sweep fail loudly instead of
+        // reading as covered. Every real class has a sweep as of 27 November 2026, so the case uses a
+        // name that is deliberately not in the map: the behaviour under test is the fallback, not any
+        // particular class.
+        $rows = RetentionCoverage::gaps(['some_future_class' => 1825]);
 
         self::assertSame(RetentionCoverage::DECLARED_ONLY, $rows[0]['status']);
-        self::assertContains('clinical_and_procedure (declared_only)', RetentionCoverage::problems($rows));
+        self::assertContains('some_future_class (declared_only)', RetentionCoverage::problems($rows));
     }
 
     public function testUploadedDocumentsAreEnforcedOnTheirOwnClock(): void
@@ -94,18 +97,18 @@ final class RetentionCoverageTest extends TestCase
         self::assertSame(['dispatch_runs (enforced)'], $problems);
     }
 
-    public function testTheRealScheduleYieldsExactlyTheKnownGaps(): void
+    public function testTheRealScheduleYieldsNoGaps(): void
     {
         $problems = RetentionCoverage::problems(RetentionCoverage::gaps(self::REAL_SCHEDULE));
 
         self::assertSame(
-            ['clinical_and_procedure (declared_only)'],
+            [],
             $problems,
-            'One class has a period and no sweep. dispatch_runs and uploaded_clinical_documents left this list'
-                . ' on 26 November 2026, and security_and_audit followed the same day. clinical_and_procedure'
-                . ' is the remaining one: `procedures` is a catalogue with no personal data, and its'
-                . ' milestones belong to appointments kept two years longer, so the class needs a decision'
-                . ' about what is being deleted before it needs code.',
+            'Every class the schedule declares now has a purge path. dispatch_runs and'
+                . ' uploaded_clinical_documents left this list on 26 November 2026, security_and_audit'
+                . ' followed the same day, and clinical_and_procedure closed on 27 November 2026 when'
+                . ' procedure_consents became the table that class sweeps. A name reappearing here means a'
+                . ' new class was declared without a sweep, which is the condition this test exists for.',
         );
     }
 

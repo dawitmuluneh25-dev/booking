@@ -85,6 +85,7 @@ final class KernelTest extends TestCase
             $router,
             new View(dirname(__DIR__, 2) . '/templates', ['appName' => 'Booking']),
             new Logger($this->logDirectory),
+            dirname(__DIR__, 2) . '/templates',
             false,
         );
     }

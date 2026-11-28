@@ -9,8 +9,11 @@ use App\Domain\Actor;
 use App\Domain\ApproveForScheduling;
 use App\Domain\ClinicalDecision;
 use App\Domain\ClinicalDecisionType;
+use App\Domain\PatientRelationshipRepository;
 use App\Domain\PhysicianProfile;
 use App\Domain\PhysicianProfileRepository;
+use App\Domain\ReferralAccessPolicy;
+use App\Domain\ReferralAccessResolver;
 use App\Domain\PhysicianStatus;
 use App\Domain\Procedure;
 use App\Domain\ReassignClinicalPriority;
@@ -125,8 +128,27 @@ final class ReferralPageTest extends TestCase
                 new InlineTransaction(),
             ),
             new WithdrawConsent($this->consents, new Validator()),
+            // The page asks the same resolver the document surfaces ask. `$physicians` is the one
+            // this build was given, so a test acting as a physician is judged against that
+            // physician's real profile rather than a second, empty repository.
+            new ReferralAccessResolver(new ReferralAccessPolicy(), $physicians, $this->noRelationships()),
             'Africa/Addis_Ababa',
         );
+    }
+
+    private function noRelationships(): PatientRelationshipRepository
+    {
+        return new class implements PatientRelationshipRepository {
+            public function patientsActedForBy(int $userId): array
+            {
+                return [];
+            }
+
+            public function actsFor(int $userId, int $patientUserId): bool
+            {
+                return false;
+            }
+        };
     }
 
     protected function tearDown(): void
@@ -187,6 +209,56 @@ final class ReferralPageTest extends TestCase
         self::assertSame(303, $response->status);
         self::assertSame('/my-referrals', $response->header('Location'));
         self::assertSame(2, $this->referrals->count());
+    }
+
+    /**
+     * SEC 8.4, as a test rather than a comment: a physician who is not the referrer gets 404.
+     *
+     * The route's permission admits any account holding `referral.triage`, and the desk holds it by
+     * design. Before the page asked the resolver, a physician could read any referral whose
+     * reference they had seen — and the reference is short enough to be read off a printout. The
+     * refusal has to be 404 rather than 403 because a 403 would confirm the referral exists, which
+     * is the same leak with a different status code.
+     */
+    public function testAPhysicianCannotOpenAReferralThatIsNotTheirs(): void
+    {
+        $users = new InMemoryUserRepository();
+        $userId = $users->seed(
+            'other-referrer@example.test',
+            'Dr Fikru Tesfaye',
+            Role::Physician,
+            (new PasswordHasher())->hash('correct horse'),
+        );
+
+        $auth = new Auth($users, new PasswordHasher());
+        $auth->attempt('other-referrer@example.test', 'correct horse', '127.0.0.1');
+
+        $physicians = new InMemoryPhysicianProfileRepository();
+        $physicians->create(new PhysicianProfile(
+            id: 0,
+            userId: $userId,
+            practiceNumber: 'ET-MD-99',
+            institution: 'St Paul\'s Hospital',
+            specialty: 'Radiology',
+            status: PhysicianStatus::Verified,
+            verifiedByUserId: 1,
+            verifiedAtUtc: self::NOW,
+            reviewNote: null,
+            createdAtUtc: self::NOW,
+        ), self::NOW);
+
+        try {
+            $this->build($auth, $physicians)->show(
+                Request::create('GET', '/referrals/RF-2026-0001'),
+                ['reference' => 'RF-2026-0001'],
+            );
+        } catch (HttpException $refusal) {
+            self::assertSame(404, $refusal->status, 'A refusal must not distinguish "not yours" from "not found".');
+
+            return;
+        }
+
+        self::fail('A physician read a referral submitted by somebody else.');
     }
 
     public function testTheDeskKeepsTheReferralPageItWorksFrom(): void

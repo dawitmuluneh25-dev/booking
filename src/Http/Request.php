@@ -172,6 +172,19 @@ final class Request
         return is_string($remote) && $remote !== '' ? $remote : '0.0.0.0';
     }
 
+    /**
+     * Whether the request arrived over TLS.
+     *
+     * `X-Forwarded-Proto` is believed without asking who sent it, because the only decision it
+     * feeds is whether the `Strict-Transport-Security` header is emitted — a client that lies
+     * about its own transport gains an HSTS header for itself and nothing else.
+     *
+     * It must stay that way. This answer must never gate an authorisation decision, a redirect to
+     * a protected page, or the `Secure` flag on a cookie: those come from configuration
+     * (`APP_URL`, `SESSION_SECURE`) or from the server's own `HTTPS` value, none of which a
+     * client can set. Routing one of them through this method would turn a spoofable header into
+     * an access-control decision.
+     */
     public function isSecure(): bool
     {
         $https = $this->server['HTTPS'] ?? null;

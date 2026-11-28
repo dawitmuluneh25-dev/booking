@@ -16,6 +16,7 @@ use PDO;
 use PDOException;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Tests\Support\ReleasesDatabase;
 
 /**
  * The store's job is to make a second identical request harmless without making a
@@ -24,6 +25,8 @@ use RuntimeException;
  */
 final class PdoIdempotencyStoreTest extends TestCase
 {
+    use ReleasesDatabase;
+
     private const SCOPE = 'test.submit';
 
     private const NOW = '2026-11-08 09:00:00';
@@ -67,6 +70,14 @@ final class PdoIdempotencyStoreTest extends TestCase
         }
 
         $this->pdo->exec("DELETE FROM users WHERE email LIKE 'idem-probe-%'");
+
+        // `claim()` reads the key row inside a transaction of its own. One left open here holds the
+        // unique index's metadata lock, and the next class that truncates `idempotency_keys` waits on
+        // it for the full lock timeout.
+        if ($this->rollBackBeforeRelease($this->pdo)) {
+            self::fail('The idempotency test left a transaction open on its connection.');
+        }
+
         $this->pdo = null;
         $this->store = null;
     }

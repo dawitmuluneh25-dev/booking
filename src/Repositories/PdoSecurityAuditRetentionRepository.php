@@ -66,11 +66,11 @@ final class PdoSecurityAuditRetentionRepository implements SecurityAuditRetentio
             'INSERT INTO retention_runs
                 (cutoff_date, bookings_redacted, referrals_redacted, documents_redacted,
                  notifications_redacted, dispatch_runs_removed, uploaded_documents_redacted,
-                 audit_events_removed, login_attempts_removed,
+                 audit_events_removed, login_attempts_removed, document_access_events_removed,
                  actor, ran_at)
              VALUES
                 (:cutoff_date, 0, 0, 0, 0, 0, 0,
-                 :audit_events, :login_attempts,
+                 :audit_events, :login_attempts, :document_access_events,
                  :actor, :ran_at)'
         );
 
@@ -78,6 +78,7 @@ final class PdoSecurityAuditRetentionRepository implements SecurityAuditRetentio
             'cutoff_date' => $cutoffDate,
             'audit_events' => $removed['audit_events'] ?? 0,
             'login_attempts' => $removed['login_attempts'] ?? 0,
+            'document_access_events' => $removed['document_access_events'] ?? 0,
             'actor' => $actor,
             'ran_at' => gmdate('Y-m-d H:i:s'),
         ]);

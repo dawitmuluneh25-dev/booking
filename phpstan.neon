@@ -12,3 +12,12 @@ parameters:
         - bin/console.php
     tmpDir: var/cache/phpstan
     treatPhpDocTypesAsCertain: false
+
+    # The default 600 s per worker is enough on CI and not enough on the Windows development
+    # machine, where a worker building the result cache for the whole tree can exceed it. When
+    # that happens the answer is "Internal error: Child process timed out", which reads like a
+    # defect in the analyser and is really just a slow disk. Raised rather than pinned to a
+    # single process, so CI keeps its parallelism — `--debug` is still there for the day a
+    # genuinely stuck worker needs bisecting.
+    parallel:
+        processTimeout: 1800.0

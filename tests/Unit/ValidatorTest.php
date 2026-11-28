@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\Validation\Validator;
+use LogicException;
 use PHPUnit\Framework\TestCase;
 
 final class ValidatorTest extends TestCase
@@ -68,5 +69,20 @@ final class ValidatorTest extends TestCase
     {
         self::assertSame([], $this->validator->validate(['phone' => '+251 906 373154'], ['phone' => 'phone']));
         self::assertArrayHasKey('phone', $this->validator->validate(['phone' => 'abc'], ['phone' => 'phone']));
+    }
+
+    /**
+     * A rule the validator does not know is a defect in the caller, not a pass.
+     *
+     * This used to return null — so `'requird|max:120'` produced a field that was neither required
+     * nor checked, and the form looked validated. `nullable` had been sitting in a rule set for the
+     * same reason: nothing ever complained about it.
+     */
+    public function testAnUnknownRuleThrowsRatherThanPassingSilently(): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Unknown validation rule: nullable');
+
+        $this->validator->validate(['name' => 'Ada'], ['name' => 'nullable|max:120']);
     }
 }

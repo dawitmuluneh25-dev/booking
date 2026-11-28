@@ -11,9 +11,11 @@ use App\Database\DatabaseBackup;
 use App\Support\BackupCipher;
 use PDO;
 use PDOException;
+use PHPUnit\Framework\Attributes\Medium;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use RuntimeException;
+use Tests\Support\ReleasesDatabase;
 
 /**
  * `db:backup` against a real server, encrypted and not.
@@ -28,8 +30,11 @@ use RuntimeException;
  * suite is not guaranteed `CREATE DATABASE`. The restore half stays as proven by the 22 November host
  * drill (51 tables, 78 rows) until a job runs somewhere that can create one.
  */
+#[Medium]
 final class BackupRoundTripTest extends TestCase
 {
+    use ReleasesDatabase;
+
     private ?PDO $pdo = null;
 
     private ?Config $config = null;
@@ -62,6 +67,17 @@ final class BackupRoundTripTest extends TestCase
         }
 
         @rmdir($this->directory);
+
+        // The dump opens a REPEATABLE READ transaction to get one consistent view, and commits it.
+        // If a test dies between `beginTransaction()` and `commit()`, this handle keeps the metadata
+        // locks on every table it read, and the *next* class to run DDL waits on them. Releasing it
+        // here is what turns that into a reported leak instead of a stalled suite.
+        if ($this->rollBackBeforeRelease($this->pdo)) {
+            self::fail('The backup test left a transaction open; the dump did not commit or roll back.');
+        }
+
+        $this->pdo = null;
+        $this->config = null;
     }
 
     public function testAnUnkeyedBackupIsWrittenInOneMovedFile(): void

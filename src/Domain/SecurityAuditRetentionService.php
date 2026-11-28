@@ -21,7 +21,7 @@ namespace App\Domain;
  * **There is no legal-hold check, and that is a decided gap, not an oversight.** An investigation,
  * complaint or court order that reaches back seven years should stop a deletion that this sweep would
  * otherwise perform. The decision on 26 November 2026 was to sweep on the adopted period without a
- * hold mechanism; the consequence is recorded in `docs/operations/retention-validation.md` §5c so it is
+ * hold mechanism; the consequence is recorded in `docs/operations/retention-validation.md` §5d so it is
  * not mistaken for a solved problem.
  *
  * Batched, and reports `remaining`, so a backlog drains over several runs rather than inside one

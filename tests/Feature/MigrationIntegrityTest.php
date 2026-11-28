@@ -12,6 +12,7 @@ use App\Domain\Priority;
 use App\Domain\ReferralStatus;
 use PDO;
 use PDOException;
+use PHPUnit\Framework\Attributes\Medium;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Throwable;
@@ -30,6 +31,7 @@ use Throwable;
  * MySQL is unreachable or the account cannot create a database, because the unit
  * suite has to run on a host without a server.
  */
+#[Medium]
 final class MigrationIntegrityTest extends TestCase
 {
     private const SCRATCH_DATABASE = 'booking_app_migration_test';
@@ -111,6 +113,13 @@ final class MigrationIntegrityTest extends TestCase
         // The scratch schema is left in place minus its tables so a repeated run
         // does not need CREATE DATABASE rights; every run starts from empty.
         if (self::$pdo !== null) {
+            // A DROP of every table is the statement a leaked transaction blocks — for up to
+            // `lock_wait_timeout`, which Connection now bounds to 30 s. Roll back first rather than
+            // spend those 30 s failing, and do it here because this handle outlives the test methods.
+            if (self::$pdo->inTransaction()) {
+                self::$pdo->rollBack();
+            }
+
             self::dropAllTables(self::$pdo);
         }
 

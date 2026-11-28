@@ -13,6 +13,7 @@ use App\Repositories\PdoReferralRepository;
 use App\Repositories\PdoUserRepository;
 use PDO;
 use PDOException;
+use PHPUnit\Framework\Attributes\Medium;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -26,6 +27,7 @@ use RuntimeException;
  * 500 referrals with a 300 ms budget is a generous margin: the point is to catch
  * a query that has lost its index, not to benchmark the host.
  */
+#[Medium]
 final class ReferralQueuePerformanceTest extends TestCase
 {
     private const ROWS = 500;

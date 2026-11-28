@@ -27,7 +27,7 @@ final class SecurityAuditRetentionServiceTest extends TestCase
         return new SecurityAuditRetentionService($repository, new RetentionPolicy($days));
     }
 
-    public function testPlanCountsBothTablesAndSumsThem(): void
+    public function testPlanCountsEveryTableInTheClassAndSumsThem(): void
     {
         $repository = new InMemorySecurityAuditRetentionRepository();
         $repository->seed('audit_events', 40);
@@ -36,7 +36,12 @@ final class SecurityAuditRetentionServiceTest extends TestCase
         $plan = $this->service($repository)->plan();
 
         self::assertSame(43, $plan['eligible']);
-        self::assertSame(['audit_events' => 40, 'login_attempts' => 3], $plan['by_table']);
+        // The zero is deliberate: `document_access_events` belongs to this class and is counted even
+        // when nothing in it is old enough, so a plan cannot omit a table by having no rows for it.
+        self::assertSame(
+            ['audit_events' => 40, 'login_attempts' => 3, 'document_access_events' => 0],
+            $plan['by_table'],
+        );
         self::assertSame(2557, $plan['days']);
     }
 
@@ -75,7 +80,14 @@ final class SecurityAuditRetentionServiceTest extends TestCase
         $result = $this->service($repository)->purge('cli:retention', 500, 20);
 
         self::assertSame(16, $result['removed']);
-        self::assertSame(['audit_events' => 12, 'login_attempts' => 4], $result['by_table']);
+        // Every table in the class is reported, including the one with nothing eligible. A result that
+        // named only the tables that moved would make "document access events were swept and none were
+        // old enough" indistinguishable from "document access events are not swept at all" — and that
+        // second reading is the one an auditor would take from a missing key.
+        self::assertSame(
+            ['audit_events' => 12, 'login_attempts' => 4, 'document_access_events' => 0],
+            $result['by_table'],
+        );
         self::assertCount(1, $repository->runs());
         self::assertSame('cli:retention', $repository->runs()[0]['actor']);
         self::assertSame(12, $repository->runs()[0]['removed']['audit_events']);

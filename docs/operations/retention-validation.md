@@ -152,7 +152,7 @@ database is what caught it.
 | `referral_and_intake` | 2557 days | yes | redacts `referrals` and deletes their tracking tokens |
 | `notification_and_outbox` | 365 days | yes | redaction, active only under the schedule |
 | `uploaded_clinical_documents` | 1825 days | **yes** | `PdoClinicalDocumentRetentionRepository` sweeps documents on their own 1,825-day clock, independently of the parent referral — see §5c |
-| `clinical_and_procedure` | 1825 days | **no** | declared, nothing applies it |
+| `clinical_and_procedure` | 1825 days | **yes** | `PdoProcedureConsentRetentionRepository` redacts `procedure_consents` — added 27 November 2026, see §9 |
 | `security_and_audit` | 2557 days | **yes** | `PdoSecurityAuditRetentionRepository` deletes from `audit_events` and `login_attempts` — added 26 November 2026, see §5d |
 | `dispatch_runs` | 1825 days | **yes** | `PdoDispatchRunRetentionRepository` deletes the row — added 26 November 2026, the first class whose act is removal rather than redaction |
 
@@ -179,6 +179,10 @@ code, a category and a duration, with no patient in it — and `procedure_milest
 which are kept two years longer. So the class has a period, a name, and nothing yet that is unambiguously its
 own to delete. Closing it needs a decision about what "a procedure record" is in this schema, not another
 sweep written against a table that happens to be nearby.
+
+**Closed on 27 November 2026** — §9 records the decision, the table it resolved to, and what the sweep does
+not remove. The paragraph above is kept as written because it is the reasoning the decision was made on, not
+a description of the code today.
 
 ### 5b. Why `dispatch_runs` deletes where the others redact
 
@@ -287,8 +291,12 @@ If a hold becomes a requirement, it belongs here as a table consulted by the eli
 pause of the whole sweep: a hold that stops the class would let every unrelated record drift past its period
 while one investigation runs.
 
-**What this does not cover.** `document_access_events` still has no class (§5c), and `clinical_and_procedure`
-is now the only class in "Not covered". Neither gap is affected by this sweep.
+**What this does not cover.** `document_access_events` was given a class on 27 November 2026 (it joins this
+one, §9), and `clinical_and_procedure` closed the same day. Neither gap is affected by this sweep.
+
+**Superseded on 27 November 2026.** `document_access_events` now belongs to `security_and_audit` and
+`clinical_and_procedure` has its own sweep — see §9. The two paragraphs above describe the state on
+26 November 2026 and are kept for that reason.
 
 ## 6. Signature
 
@@ -347,9 +355,10 @@ rather than inheriting its referral's.
 That left **two**: `clinical_and_procedure` and `security_and_audit`, both with a period and no sweep. Neither
 could be finished by writing code alone. Deleting audit rows is a decision a clinical system should take
 deliberately — it was taken on 26 November 2026, without a hold mechanism, and the sweep followed the same day
-(§5d). Deleting procedure records is the same question pointed at the clinical record itself, and it is still
-open: `procedures` is a catalogue and `procedure_milestones` belongs to appointments, so the class needs a
-statement of what it covers before anything is written against it.
+(§5d). Deleting procedure records is the same question pointed at the clinical record itself: `procedures` is a
+catalogue and `procedure_milestones` belongs to appointments, so the class needed a statement of what it covers
+before anything was written against it. That statement exists as of 27 November 2026 — `procedure_consents` is
+the table, and §9 records it.
 ---
 
 ## 8. The validation record, and why the gate can now move
@@ -402,11 +411,11 @@ Legal / Data Protection confirm the periods, the lawful basis, the preservation 
 Ethiopian requirements against that table; then update `approved_on` and copy the printed fingerprint into
 `schedule_fingerprint`. Commit. The commit is the provenance.
 
-One thing a validator is entitled to be told before they sign: `clinical_and_procedure` still has a period
-with no sweep behind it (§5a). The period is right and nothing applies it. That is a coverage gap, reported by
-`retention:plan` and distinct from this validation — but a confirmation given without knowing it would not be
-an informed one. (`security_and_audit` held the same position until the sweep landed on 26 November 2026; §5d
-records that it now runs with no legal hold, which a validator may also want to weigh.)
+One thing a validator is entitled to be told before they sign: at the time of the November confirmations
+`clinical_and_procedure` had a period with no sweep behind it (§5a). That gap closed on 27 November 2026 (§9),
+so the table they confirmed is now fully applied — but a validator reviewing **this** record should know that
+the confirmations in §6 and §8c were given while it was open. `security_and_audit` held the same position until
+26 November 2026; §5d records that it runs with no legal hold, which a validator may also want to weigh.
 
 ### 8c. Re-confirmation, 26 November 2026
 
@@ -425,3 +434,114 @@ Confirmed: `clinical_and_procedure` 1,825 days · `referral_and_intake` 2,557 ·
 The confirmation was given with the coverage gap stated — two classes have periods and nothing applies them
 (§5c). It does not qualify the approval, and it is recorded here so no later reader assumes the signatory was
 kept in the dark about it.
+
+Both gaps named in that paragraph closed afterwards: `security_and_audit` on 26 November 2026 (§5d) and
+`clinical_and_procedure` on 27 November 2026 (§9). The sentence is kept because it describes what the
+signatory was told on the 26th, not what the code does now.
+
+---
+
+## 9. `clinical_and_procedure`, resolved to `procedure_consents` — 27 November 2026
+
+This section records the last class to leave the "period declared, nothing applies it" list, and the second
+table that joined `security_and_audit`. Both changes are in **migration 0054**.
+
+### 9a. The question, and why code could not answer it
+
+§5a stated the problem precisely: the class had a period of 1,825 days and no table that was unambiguously
+its own to sweep. Two candidates were rejected, and the reasons are the reason this took a decision rather
+than a patch:
+
+| Table | Why it was rejected |
+|---|---|
+| `procedures` | It is a **catalogue**. A code, a label, a clinical code, a category, a duration. It holds no patient. Sweeping it would delete the name of a procedure that historical appointments still reference — corrupting other records to satisfy this class's clock. |
+| `procedure_milestones` | It **belongs to an appointment**, and appointments are kept 2,557 days. This class is 1,825. Sweeping milestones at the shorter figure would remove part of a record the schedule keeps whole. |
+
+The class therefore needed a statement of what counts as "a procedure record" in this schema before
+anything was written against it. That statement is: **a table that is both procedure-specific and about a
+person.** One table qualifies — `procedure_consents`.
+
+### 9b. What the class now covers
+
+`procedure_consents` records that a participant discussed a procedure, what was discussed, what they asked,
+whether capacity was established, and whether they later withdrew. It is the only table in the schema that is
+about a procedure **and** names a person.
+
+The sweep is `ProcedureConsentRetentionService` over `PdoProcedureConsentRetentionRepository`.
+
+**It redacts; it does not delete.** The fields are split deliberately:
+
+| Overwritten with `[redacted]` or `NULL` | Kept |
+|---|---|
+| `participant_name` | attestation reference |
+| `discussion_record` | outcome |
+| `questions_recorded` (→ `NULL`) | information version and language |
+| `capacity_note` (→ `NULL`) | interpreter involvement |
+| `withdrawal_reason` (→ `NULL`) | authority and capacity flags |
+| | recording and responsible practitioners |
+| | `consented_at` and `withdrawn_at` |
+| | `target_site` |
+
+The split is the point. A consent row exists to answer *"was this procedure consented to, by whom, on what
+information, and did they withdraw?"* — years later, possibly in a complaint. Deleting the row would destroy
+that answer at the moment the schedule stopped requiring the person's identity. Redaction keeps the
+attestation and the decision while removing the name and the free text, which is where the personal data
+actually lives.
+
+`target_site` is kept as clinical content, not personal data: a body site with no name attached identifies
+nobody, and removing it would leave a consent row that cannot say what it concerned.
+
+**The clock is `consented_at`, not `created_at`.** They differ only for a consent transcribed later. When they
+do differ, the clinical date is the record's own date — a consent taken in March and typed in April is a March
+record. Using `created_at` would let a slow transcription buy extra retention, repeatably.
+
+**The predicate is shared, so plan and purge cannot disagree:** `redacted_at IS NULL AND consented_at <
+:cutoff`. `eligibleCount()` and `redactBefore()` use it verbatim, and migration 0054 creates
+`ix_procedure_consents_redaction (redacted_at, consented_at)` on exactly that pair rather than a generic index
+on `consented_at`. Batched, reporting `remaining`, so a backlog drains over several runs rather than inside one
+transaction that holds a lock past the request budget.
+
+### 9c. `document_access_events` joins `security_and_audit`
+
+§5c left this stated rather than fixed: a document removed on its own 1,825-day period left its access log
+behind, "the same problem one table down". The period question is answered the same way the class's other
+tables were: **it is an audit trail, so it shares the audit clock** — 2,557 days.
+
+It deliberately **outlives** the document it describes. The log of who read a record is most worth having
+exactly when that record has just been deleted; removing the two together would erase the only account of the
+access. `SecurityAuditRetentionRepository::TABLES` now carries three entries — `audit_events` (`occurred_at`),
+`login_attempts` (`created_at`), `document_access_events` (`occurred_at`) — and `retention:purge` reports a
+count per table rather than a single aggregate, so a run can say which table moved.
+
+### 9d. What the run record shows
+
+Migration 0054 adds two counters to `retention_runs`:
+
+| Column | Written by |
+|---|---|
+| `procedure_consents_redacted` | `PdoProcedureConsentRetentionRepository::recordRun()` |
+| `document_access_events_removed` | `PdoSecurityAuditRetentionRepository::recordRun()` |
+
+Both are inserted explicitly as `0` by the other sweeps, as every counter is, so a consent redaction is never
+indistinguishable from a booking sweep that happened to touch nothing.
+
+### 9e. What this does not do
+
+- **No legal hold.** As with `security_and_audit` (§5d), a consent that is the subject of a complaint is
+  redacted when its period expires. What survives is the run record: the sweep can be shown to have redacted
+  N consents on a date at a cutoff, though not which ones. If a hold becomes a requirement it belongs here as
+  a predicate, not as a pause of the class.
+- **It does not remove the appointment or the referral.** A consent is redacted while the appointment it
+  supports is still inside its own 2,557-day period. That is the same shape as the document class: the
+  shorter class's period is applied to the part while the longer one keeps the whole.
+- **It cannot be undone.** `[redacted]` overwrites the original value; there is no shadow column. That is
+  correct for a retention act and worth saying because it is the one mistake in this area that a later
+  reviewer could reasonably expect to reverse.
+- **It does not validate itself.** `release:gates` still reads `met` from the signed record in
+  `database/operations/retention-validation.php`, not from this sweep running. §8b applies unchanged.
+
+**The schedule itself did not move.** This section closes a coverage gap on the 1,825 days adopted on
+26 November 2026 (§7); it does not add a class, change a period, or alter the fingerprint. `retention:plan`
+now reports all seven classes `enforced` and every declared class with a purge path, and
+`RetentionCoverageTest::testTheRealScheduleYieldsNoGaps()` asserts that so a future class cannot be declared
+without one.

@@ -13,16 +13,36 @@ use Throwable;
  */
 final class Kernel
 {
+    /**
+     * @param string $templateRoot Absolute path to the template directory.
+     *
+     * The kernel needs it to choose between `errors/404` and `errors/500`, and it used to work
+     * that path out with `dirname(__DIR__, 2)`. That made the HTTP layer depend on where the file
+     * happens to sit in the tree: the class could not be used outside this layout, and a test
+     * that wanted a different template directory had to fake the filesystem. Passing it in keeps
+     * the dependency visible in the constructor, next to `View`, which already takes the same
+     * directory.
+     */
     public function __construct(
         private readonly Router $router,
         private readonly View $view,
         private readonly Logger $logger,
+        private readonly string $templateRoot,
         private readonly bool $debug = false,
+        private readonly string $requestId = '',
     ) {
     }
 
     public function handle(Request $request): Response
     {
+        // Bound before anything is dispatched, so a log line written by a controller, a repository
+        // or the unhandled-exception path below all carry the same id — and that id is the one the
+        // response returns. A correlation id that is only written on the error path cannot correlate
+        // anything; it has to be on every record to be worth the header.
+        if ($this->requestId !== '') {
+            $this->logger->withRequestId($this->requestId);
+        }
+
         try {
             $response = $this->router->dispatch($request);
         } catch (HttpException $exception) {
@@ -46,6 +66,13 @@ final class Kernel
 
         $response = $this->withSecurityHeaders($response, $request->isSecure());
 
+        // Returned on every response, including the 500. The person reporting a problem reads this
+        // value off the page or the network tab, and it is the only thing that turns "it broke
+        // yesterday" into one specific log record.
+        if ($this->requestId !== '') {
+            $response = $response->withHeader('X-Request-Id', $this->requestId);
+        }
+
         // Stripped here rather than in the router so that every response — the
         // health check, a rendered page, a 404, a 500 — obeys the same rule.
         if ($request->isHead()) {
@@ -59,7 +86,7 @@ final class Kernel
     private function errorResponse(int $status, string $message, array $headers = []): Response
     {
         $template = 'errors/' . $status;
-        if (!is_file(dirname(__DIR__, 2) . '/templates/' . $template . '.php')) {
+        if (!is_file($this->templateRoot . '/' . $template . '.php')) {
             $template = 'errors/500';
         }
 

@@ -2,26 +2,46 @@
 #
 # Deploy a release beside the document root, on the host.
 #
-# The document root on this account is fixed at public_html, so the application lives in
-# the domain directory and only public/ is published. This script swaps the application
-# code in place and keeps the previous copy for a fast rollback.
+# The document root on this account is fixed at public_html, so the application lives in the
+# domain directory and only public/ is published. This script extracts the artifact into
+# releases/<id>, prepares it there, and then makes it live by moving a single symlink. Nothing
+# is deleted from the running tree, so the previous release is intact and a rollback is the
+# same one-line move in the other direction.
 #
 # It runs ON THE SERVER, not on a workstation: the host has PHP CLI and Composer, and
 # SSH is closed, so commands are issued through the control panel's Terminal.
 #
-#   deploy.sh <release-id> <artifact.zip>
+#   deploy.sh <release-id> <artifact.zip> <sha256>
 #   deploy.sh --rollback <release-id>
 #
 # Expected layout:
-#   /home/hakimevx/domains/<domain>/            APP_DIR  (src, bin, templates, routes, database, vendor, .env, var)
-#   /home/hakimevx/domains/<domain>/public_html           published document root
-#   /home/hakimevx/domains/<domain>/releases/<id>/        extracted artifact
-#   /home/hakimevx/domains/<domain>/releases/<id>-prev/   code as it was before this release
+#   /home/hakimevx/domains/<domain>/                 APP_DIR
+#   /home/hakimevx/domains/<domain>/.env                       environment (shared)
+#   /home/hakimevx/domains/<domain>/var/                       logs, backups, private uploads (shared)
+#   /home/hakimevx/domains/<domain>/current -> releases/<id>   the release being served
+#   /home/hakimevx/domains/<domain>/releases/<id>/             extracted artifact (self-contained)
+#   /home/hakimevx/domains/<domain>/public_html/               published document root
+#
+# The third argument is the checksum the build published alongside the artifact. It is required,
+# not optional: a check that can be skipped is a check that will be, and an artifact that arrives
+# truncated or swapped serves a 500 to patients rather than a message to the operator.
+#
+# Order matters. The backup runs before anything is mutated, the release gates run before the
+# schema moves, migrations run before the symlink moves, and the symlink moves before smoke. Every
+# one of those is a point at which the previous release is still the one being served.
 #
 # Smoke checks read STAGING_AUTH_USER / STAGING_AUTH_PASS from the environment when set,
 # because staging sits behind HTTP basic auth. Production needs no credential.
+#
+# Rehearsal (staging, before the first production use of this script):
+#   1. Build an artifact, corrupt one byte, and run it with the correct checksum -> the script
+#      must stop at "verify artifact" and leave `current` untouched.
+#   2. Deploy a release whose migration fails (add a migration with invalid SQL in a throwaway
+#      build) -> the script must stop at "migrate" with the previous release still served.
+#   3. Deploy a good release, then `deploy.sh --rollback <previous-id>` -> smoke must pass on the
+#      old release and `readlink current` must name it.
 
-set -u
+set -euo pipefail
 
 APP_DIR="${APP_DIR:-/home/hakimevx/domains/staging-booking.hakimerad.com}"
 PHP="${PHP:-/opt/alt/php83/usr/bin/php}"
@@ -31,10 +51,8 @@ KEEP_RELEASES="${KEEP_RELEASES:-5}"
 
 RELEASES="$APP_DIR/releases"
 PUBLIC_HTML="$APP_DIR/public_html"
+CURRENT="$APP_DIR/current"
 LOG="$APP_DIR/var/logs/deployments.log"
-
-CODE_DIRS="bin src templates routes database"
-CODE_FILES="composer.json composer.lock"
 
 fail() { echo "FAILED: $*" >&2; exit 1; }
 
@@ -42,7 +60,7 @@ stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 smoke() {
     local path="$1" expect="$2" auth=() code
-    [ -n "${STAGING_AUTH_USER:-}" ] && auth=(-u "${STAGING_AUTH_USER}:${STAGING_AUTH_PASS:-}")
+    if [ -n "${STAGING_AUTH_USER:-}" ]; then auth=(-u "${STAGING_AUTH_USER}:${STAGING_AUTH_PASS:-}"); fi
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "${auth[@]}" "$URL$path")
     if [ "$code" != "$expect" ]; then
         echo "  smoke $path expected $expect, got $code"
@@ -52,71 +70,145 @@ smoke() {
     return 0
 }
 
+# The console of whatever is serving right now. Before this scheme existed the code sat directly
+# in APP_DIR, and that fallback is what lets the first release take a backup of its own database.
+live_console() {
+    if [ -f "$CURRENT/bin/console" ]; then
+        printf '%s\n' "$CURRENT/bin/console"
+        return 0
+    fi
+    if [ -f "$APP_DIR/bin/console" ]; then
+        printf '%s\n' "$APP_DIR/bin/console"
+        return 0
+    fi
+    fail "no console to run: neither current/bin/console nor bin/console exists"
+}
+
+# Shared state is linked into the release rather than copied, so every release reads the one
+# .env and writes to the one var/. Copying them would let a release keep its own stale secrets.
+link_environment() {
+    local dir="$1"
+    ln -sfn "$APP_DIR/.env" "$dir/.env"
+    ln -sfn "$APP_DIR/var" "$dir/var"
+}
+
+# The document root's entry point. Constant across releases, and deliberately so: it is the file
+# that makes the symlink the switch. It carries its own failure mode, because a document root that
+# points at nothing must say so rather than emit a blank 200.
+publish_entry_point() {
+    cat > "$PUBLIC_HTML/index.php" <<'PHP'
+<?php
+
+declare(strict_types=1);
+
+// Written by deploy.sh. This file does not change between releases: it hands the request to
+// current/public/index.php, so a release goes live when the `current` symlink moves and not
+// before. Nothing in the request path needs to know which release is being served.
+$entry = dirname(__DIR__) . '/current/public/index.php';
+
+if (!is_file($entry)) {
+    http_response_code(503);
+    header('Content-Type: text/plain; charset=UTF-8');
+    echo "No release is published.\n";
+    exit;
+}
+
+require $entry;
+PHP
+}
+
 rollback() {
     local id="$1"
-    local prev="$RELEASES/$id-prev"
-    [ -d "$prev" ] || fail "no snapshot at $prev"
+    local target="$RELEASES/$id"
 
-    for d in $CODE_DIRS; do
-        rm -rf "${APP_DIR:?}/$d"
-        cp -R "$prev/$d" "$APP_DIR/$d" || fail "restore $d"
-    done
-    for f in $CODE_FILES; do
-        [ -f "$prev/$f" ] && cp -f "$prev/$f" "$APP_DIR/$f"
-    done
-    [ -d "$prev/vendor" ] && { rm -rf "$APP_DIR/vendor"; cp -R "$prev/vendor" "$APP_DIR/vendor"; }
+    [ -d "$target" ] || fail "no release at $target"
+    [ -f "$target/public/index.php" ] || fail "$target is not a complete release"
 
-    echo "rolled back code to $id"
-    "$PHP" "$APP_DIR/bin/console" migrate:status | tail -n 3
+    local previous
+    previous=$(readlink "$CURRENT" || true)
+
+    ln -sfn "$target" "$CURRENT"
+    echo "  current: ${previous:-none} -> $target"
+
+    RC=0
+    smoke / 200 || RC=1
+    smoke /healthz 200 || RC=1
+
+    printf '%s rollback id=%s operator=%s result=%s\n' \
+        "$(stamp)" "$id" "${USER:-unknown}" "$([ $RC -eq 0 ] && echo ok || echo smoke-failed)" >> "$LOG"
+
     echo "NOTE: schema changes are not reversed. If this release applied a coordinated or"
     echo "      irreversible migration, restore the pre-deployment dump as well."
-    printf '%s rollback id=%s operator=%s\n' "$(stamp)" "$id" "${USER:-unknown}" >> "$LOG"
+
+    if [ $RC -ne 0 ]; then
+        fail "smoke failed after rolling back to $id"
+    fi
+
+    echo "ROLLBACK $id OK"
     exit 0
 }
 
-[ $# -ge 1 ] || fail "usage: deploy.sh <release-id> <artifact.zip> | deploy.sh --rollback <release-id>"
-[ "$1" = "--rollback" ] && { [ $# -eq 2 ] || fail "usage: deploy.sh --rollback <release-id>"; rollback "$2"; }
+[ $# -ge 1 ] || fail "usage: deploy.sh <release-id> <artifact.zip> <sha256> | deploy.sh --rollback <release-id>"
+if [ "$1" = "--rollback" ]; then
+    [ $# -eq 2 ] || fail "usage: deploy.sh --rollback <release-id>"
+    rollback "$2"
+fi
 
-[ $# -eq 2 ] || fail "usage: deploy.sh <release-id> <artifact.zip>"
+[ $# -eq 3 ] || fail "usage: deploy.sh <release-id> <artifact.zip> <sha256>"
+
 ID="$1"
 ZIP="$2"
+EXPECTED=$(printf '%s' "$3" | tr 'A-F' 'a-f')
+
+printf '%s' "$ID" | grep -Eq '^[A-Za-z0-9._-]+$' || fail "release id may only contain letters, digits, dot, underscore and hyphen"
 
 [ -f "$ZIP" ] || fail "artifact not found: $ZIP"
 [ -f "$APP_DIR/.env" ] || fail "no .env at $APP_DIR — refusing to deploy blind"
-mkdir -p "$RELEASES" "$APP_DIR/var/logs" "$APP_DIR/var/backups" "$APP_DIR/var/cache" "$APP_DIR/var/private-uploads"
 
-echo "== 1/7 verify artifact"
+mkdir -p "$RELEASES" "$APP_DIR/var/logs" "$APP_DIR/var/backups" "$APP_DIR/var/cache" "$APP_DIR/var/private-uploads" "$PUBLIC_HTML"
+
+echo "== 1/9 verify artifact"
 SUM=$(sha256sum "$ZIP" | cut -d' ' -f1)
-echo "  $SUM  $(basename "$ZIP")"
+echo "  artifact $SUM  $(basename "$ZIP")"
+echo "  expected $EXPECTED"
+[ "$SUM" = "$EXPECTED" ] || fail "checksum mismatch: the artifact on this host is not the one the build published"
 
-echo "== 2/7 extract to releases/$ID"
+echo "== 2/9 extract to releases/$ID"
 rm -rf "${RELEASES:?}/$ID"
 mkdir -p "$RELEASES/$ID"
 unzip -q -o "$ZIP" -d "$RELEASES/$ID" || fail "unzip"
+[ -f "$RELEASES/$ID/public/index.php" ] || fail "artifact has no public/index.php"
+[ -f "$RELEASES/$ID/bin/console" ] || fail "artifact has no bin/console"
 
-echo "== 3/7 compose dependencies (no dev packages)"
-( cd "$RELEASES/$ID" && "$PHP" "$COMPOSER" install --no-dev --optimize-autoloader --no-interaction --no-progress ) | tail -n 6
+echo "== 3/9 compose dependencies (no dev packages)"
+( cd "$RELEASES/$ID" && "$PHP" "$COMPOSER" install --no-dev --optimize-autoloader --no-interaction --no-progress )
 [ -f "$RELEASES/$ID/vendor/autoload.php" ] || fail "vendor/autoload.php missing"
 chmod +x "$RELEASES/$ID/bin/console"
 
-echo "== 4/7 snapshot current code"
-rm -rf "${RELEASES:?}/$ID-prev"
-mkdir -p "$RELEASES/$ID-prev"
-for d in $CODE_DIRS; do [ -d "$APP_DIR/$d" ] && cp -R "$APP_DIR/$d" "$RELEASES/$ID-prev/$d"; done
-for f in $CODE_FILES; do [ -f "$APP_DIR/$f" ] && cp -f "$APP_DIR/$f" "$RELEASES/$ID-prev/$f"; done
-[ -d "$APP_DIR/vendor" ] && cp -R "$APP_DIR/vendor" "$RELEASES/$ID-prev/vendor"
-echo "  snapshot at releases/$ID-prev"
+echo "== 4/9 link the shared environment"
+link_environment "$RELEASES/$ID"
 
-echo "== 5/7 publish code and assets"
-for d in $CODE_DIRS; do
-    rm -rf "${APP_DIR:?}/$d"
-    cp -R "$RELEASES/$ID/$d" "$APP_DIR/$d" || fail "publish $d"
-done
-for f in $CODE_FILES; do cp -f "$RELEASES/$ID/$f" "$APP_DIR/$f"; done
-rm -rf "$APP_DIR/vendor"; cp -R "$RELEASES/$ID/vendor" "$APP_DIR/vendor"
+echo "== 5/9 back up the database (encrypted)"
+if ! "$PHP" "$(live_console)" db:backup --require-encryption; then
+    fail "the pre-deployment backup did not complete — nothing has been changed"
+fi
 
-# .htaccess is owned by the environment, not by the release: staging carries basic auth
-# and noindex, production does not. Preserve it across the asset copy, then publish.
+echo "== 6/9 release gates and configuration"
+"$PHP" "$RELEASES/$ID/bin/console" release:gates || fail "release:gates is not met (§3.3: no single gate authorises a release)"
+"$PHP" "$RELEASES/$ID/bin/console" config:check || fail "config:check rejected this environment"
+
+echo "== 7/9 migrate"
+( cd "$RELEASES/$ID" && "$PHP" bin/console migrate ) || fail "migration failed; the previous release is still serving"
+( cd "$RELEASES/$ID" && "$PHP" bin/console migrate:status ) | awk '
+    NR > 1 && NF >= 4 && ($3 != "yes" || $4 != "ok") {
+        print "  not applied or drifted: " $0
+        bad = 1
+    }
+    END { exit bad }' || fail "migrations are not all applied"
+
+echo "== 8/9 publish"
+# Assets first, entry point last. The entry point is what makes the new release reachable, so it
+# is written after everything it depends on is in place.
 mkdir -p "$PUBLIC_HTML"
 HTKEEP=$(mktemp)
 if [ -f "$PUBLIC_HTML/.htaccess" ]; then cp -f "$PUBLIC_HTML/.htaccess" "$HTKEEP"; fi
@@ -125,11 +217,18 @@ cp -R "$RELEASES/$ID/public/." "$PUBLIC_HTML/"
 if [ -s "$HTKEEP" ]; then cp -f "$HTKEEP" "$PUBLIC_HTML/.htaccess"; fi
 rm -f "$HTKEEP"
 
-echo "== 6/7 migrate"
-"$PHP" "$APP_DIR/bin/console" migrate 2>&1 | tail -n 12
-"$PHP" "$APP_DIR/bin/console" migrate:status 2>&1 | grep -c 'yes'
+# The document root is owned by the environment, not by the release: staging carries basic auth
+# and noindex, production does not. Only index.php is overwritten, and only with the stub.
+publish_entry_point
 
-echo "== 7/7 smoke"
+PREVIOUS=$(readlink "$CURRENT" || true)
+ln -sfn "$RELEASES/$ID" "$CURRENT"
+echo "  current: ${PREVIOUS:-none} -> $(readlink "$CURRENT")"
+
+echo "== 9/9 permissions and smoke"
+chmod 750 "$APP_DIR/var/private-uploads" "$APP_DIR/var/backups" "$APP_DIR/var/logs"
+chmod 640 "$APP_DIR/.env"
+
 RC=0
 smoke / 200 || RC=1
 smoke /healthz 200 || RC=1
@@ -139,11 +238,18 @@ smoke /admin 403 || RC=1
 printf '%s deploy id=%s sha256=%s operator=%s result=%s\n' \
     "$(stamp)" "$ID" "$SUM" "${USER:-unknown}" "$([ $RC -eq 0 ] && echo ok || echo smoke-failed)" >> "$LOG"
 
-# Keep the newest N snapshots; a rollback target older than that is not worth the disk.
-ls -1dt "$RELEASES"/*-prev 2>/dev/null | tail -n +$((KEEP_RELEASES + 1)) | while read -r old; do rm -rf "$old"; done
+# Keep the newest N releases. The one being served is never a candidate, whatever the count.
+ls -1dt "$RELEASES"/* 2>/dev/null | while read -r old; do
+    [ "$old" = "$(readlink "$CURRENT")" ] && continue
+    printf '%s\n' "$old"
+done | tail -n +$((KEEP_RELEASES + 1)) | while read -r old; do rm -rf "$old"; done
 
 if [ $RC -ne 0 ]; then
-    echo "SMOKE FAILED — roll back with: deploy.sh --rollback $ID"
+    if [ -n "${PREVIOUS:-}" ]; then
+        echo "SMOKE FAILED — the release is live but unhealthy. Roll back with: deploy.sh --rollback $(basename "$PREVIOUS")"
+    else
+        echo "SMOKE FAILED — the release is live but unhealthy, and there is no previous release to return to."
+    fi
     exit 1
 fi
 

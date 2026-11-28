@@ -70,8 +70,11 @@ final class Auth
 
         $this->users->touchLastLogin($credentials['user']->id);
 
-        // New session id on privilege change: defeats session fixation.
+        // New session id on privilege change: defeats session fixation. The CSRF token is rotated
+        // with it — it is stored in the session, so it would otherwise survive the regeneration and
+        // a token read before sign-in would still authorise a form after it.
         Session::regenerate();
+        Csrf::rotate();
         Session::put(self::SESSION_USER, (string) $credentials['user']->id);
         Session::put(self::SESSION_SEEN, (string) time());
         Session::put(self::SESSION_VERSION, (string) $credentials['user']->authVersion);
@@ -137,6 +140,8 @@ final class Auth
         Session::forget(self::SESSION_SEEN);
         Session::forget(self::SESSION_VERSION);
         Session::regenerate();
+        // Same reason as on sign-in: no token from the authenticated session should outlive it.
+        Csrf::rotate();
     }
 
     /**

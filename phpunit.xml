@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+    defaultTimeLimit bounds a test that never returns. It is deliberately not paired with
+    enforceTimeLimit="true" here: enforcement needs ext-pcntl, which the portable Windows PHP in
+    this workspace does not ship. PHPUnit turns the missing extension into a runner warning, and
+    failOnWarning="true" turns that warning into a red run, and a suite that fails for an
+    environmental reason is a suite people learn to ignore. CI runs on Linux, has pcntl, and passes
+    the enforce-time-limit flag (see .github/workflows/ci.yml), so the bound is enforced where the
+    suite gates a release. Locally the hang is bounded by the session lock timeouts in
+    App\Database\Connection instead, which is the failure this file's bound was meant to catch.
+-->
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
          bootstrap="vendor/autoload.php"
@@ -6,7 +16,10 @@
          cacheDirectory="var/cache/phpunit"
          failOnWarning="true"
          failOnNotice="true"
-         beStrictAboutOutputDuringTests="true">
+         beStrictAboutOutputDuringTests="true"
+         defaultTimeLimit="30"
+         timeoutForMediumTests="60"
+         timeoutForLargeTests="180">
     <testsuites>
         <testsuite name="Unit">
             <directory>tests/Unit</directory>
@@ -15,6 +28,19 @@
             <directory>tests/Feature</directory>
         </testsuite>
     </testsuites>
+    <!--
+        Coverage is not part of `composer test`: it needs a driver (pcov) and roughly triples the
+        run. CI measures it in its own job and compares the result with tests/coverage-floor.txt.
+
+        The floor is a ratchet. Raising it is an ordinary commit; lowering it needs a reason in the
+        message, because a number that can be relaxed quietly is not a gate. It was set to 73.86%
+        — 11,083 of 15,006 statements across src/ — on 2026-11-28, the first run that measured it.
+
+        The <source> element below is what makes any of that mean something: without it PHPUnit has
+        nothing to count, and a report claiming 0% looks like a catastrophe rather than a
+        misconfiguration. bin/coverage-check.php exits 2 — never 0 — when the report or the floor
+        cannot be read, for the same reason.
+    -->
     <source>
         <include>
             <directory>src</directory>

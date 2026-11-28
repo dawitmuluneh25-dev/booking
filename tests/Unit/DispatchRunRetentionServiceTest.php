@@ -63,7 +63,11 @@ final class DispatchRunRetentionServiceTest extends TestCase
             ->purge('cli:test', 10, 5);
 
         self::assertSame(0, $result['removed']);
-        self::assertSame([], $repository->runs, 'A row claiming zero is indistinguishable from a sweep that never ran.');
+        self::assertSame(
+            [],
+            $repository->runs,
+            'A row claiming zero is indistinguishable from a sweep that never ran.',
+        );
     }
 
     public function testTheRunNamesTheActorAndTheCutoffDate(): void

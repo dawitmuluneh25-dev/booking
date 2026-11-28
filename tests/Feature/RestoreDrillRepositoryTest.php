@@ -11,6 +11,7 @@ use App\Repositories\PdoRestoreDrillRepository;
 use PDO;
 use PDOException;
 use PDOStatement;
+use PHPUnit\Framework\Attributes\Medium;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -22,6 +23,7 @@ use RuntimeException;
  * passing drill inside 90 days", and a failed attempt on Tuesday should not hide the passing one from
  * Monday.
  */
+#[Medium]
 final class RestoreDrillRepositoryTest extends TestCase
 {
     /** A name per run, so a real drill record in the same table can never be returned instead. */

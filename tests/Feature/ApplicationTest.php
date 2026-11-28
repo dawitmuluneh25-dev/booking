@@ -58,6 +58,10 @@ final class ApplicationTest extends TestCase
         $checks = $payload['checks'] ?? [];
         self::assertIsArray($checks);
         self::assertArrayHasKey('app', $checks);
+        // Liveness answers "can this instance serve a request". The migration count described the
+        // build rather than the process, and it was published on an unauthenticated endpoint; it
+        // belongs on the admin diagnostics page, which is where it now lives.
+        self::assertArrayNotHasKey('migrations', $checks);
         self::assertStringNotContainsString('DB_PASSWORD', $response->body());
     }
 

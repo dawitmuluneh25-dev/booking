@@ -5,7 +5,7 @@
  *
  * This file exists, with this extension, because the style gate cannot read a file
  * called `bin/console`: `phpcs` derives the extension from the name, finds none, and
- * silently skips it. The entry point itself stays where the host expects it â€” see
+ * silently skips it. The entry point itself stays where the host expects it — see
  * `bin/console`, which requires this file and nothing else.
  *
  * It is a script rather than a class: the commands are one-shot process runs, `exit()`
@@ -20,6 +20,8 @@
 declare(strict_types=1);
 
 use App\Bootstrap\Application;
+use App\Bootstrap\Config;
+use App\Bootstrap\ConfigurationCheck;
 use App\Database\DemoSeedGuard;
 use App\Database\DemoSeedRefused;
 use App\Database\DemoSeeder;
@@ -62,6 +64,13 @@ if ($command === 'db:backup' && in_array('--key', $options, true)) {
     echo BackupCipher::generateKey() . PHP_EOL;
     echo 'Set BACKUP_ENCRYPTION_KEY to this value, then re-run without --key.' . PHP_EOL;
     exit(0);
+}
+
+// `config:check` is answered before the application boots, for the same reason `db:backup --key` is:
+// it exists to explain why a boot would refuse. A command that reported configuration errors only
+// after the configuration had been accepted would be useless on exactly the host that needs it.
+if ($command === 'config:check') {
+    exit(configurationCheck($root));
 }
 
 // A backup that cannot boot is still a scheduled backup that failed. Booting connects to the database
@@ -147,7 +156,10 @@ switch ($command) {
         exit(reviewLogs($app, $options));
 
     case 'diag':
-        exit(printDiagnostics($app));
+        exit(printDiagnostics($app, $options));
+
+    case 'logs:prune':
+        exit(pruneLogs($app, $options));
 
     case 'retention:plan':
         exit(retentionPlan($app));
@@ -960,6 +972,47 @@ function backupKeySection(
     }
 
     return $lines;
+}
+
+/**
+ * The configuration facts `Application::boot()` refuses to start without.
+ *
+ * Runs before boot, so it is the command an operator can still use on a host that will not start —
+ * which is the only moment the answer is worth having. Warnings are printed and do not fail the
+ * command: `APP_SECRET` unset is weaker, not broken, and a check that fails on it would be silenced
+ * with a fake value.
+ */
+function configurationCheck(string $root): int
+{
+    // Loaded here rather than by `Application::boot()`, which this command deliberately does not
+    // call: the whole point is to report the environment before anything accepts it.
+    \App\Bootstrap\Env::load($root . '/.env');
+
+    $config = new Config($root);
+    $findings = ConfigurationCheck::inspect($config);
+
+    printf("%-22s %-12s %s\n", 'APP_ENV', 'resolved', $config->environment());
+
+    foreach ($findings as $finding) {
+        printf(
+            "[%-7s] %-22s %s\n",
+            strtoupper($finding['level']),
+            $finding['name'],
+            $finding['detail'],
+        );
+    }
+
+    $errors = ConfigurationCheck::errors($findings);
+
+    if ($errors !== []) {
+        echo PHP_EOL . count($errors) . ' error(s): the application will not boot until these are fixed.' . PHP_EOL;
+
+        return 1;
+    }
+
+    echo PHP_EOL . 'Configuration is acceptable for ' . $config->environment() . '.' . PHP_EOL;
+
+    return 0;
 }
 
 function doctor(Application $app): int
@@ -1909,11 +1962,29 @@ function retentionPlan(Application $app): int
         );
     }
 
+    // Procedure consents: the last class that was declared-only. A consent is redacted on its own
+    // 1,825-day clock while the appointment it supports is still inside the seven-year period, so this
+    // line counts a population none of the sweeps above can reach.
+    $consents = null;
+
+    if ($schedule->isActive()) {
+        $consents = $app->procedureConsentRetention(
+            $schedule->daysFor('clinical_and_procedure')
+        )->plan();
+
+        printf(
+            "consents  : %d consent(s) past %d days to redact\n",
+            $consents['eligible'],
+            $consents['days'],
+        );
+    }
+
     $pending = $plan['eligible'] > 0
         || $referrals['eligible'] > 0
         || ($notifications !== null && $notifications['eligible'] > 0)
         || ($dispatchRuns !== null && $dispatchRuns['eligible'] > 0)
-        || ($uploads !== null && $uploads['eligible'] > 0);
+        || ($uploads !== null && $uploads['eligible'] > 0)
+        || ($consents !== null && $consents['eligible'] > 0);
 
     if ($pending) {
         echo PHP_EOL . "Run: php bin/console retention:purge --yes" . PHP_EOL;
@@ -2050,6 +2121,13 @@ function retentionPurge(Application $app, array $options): int
             ? $app->securityAuditRetention($schedule->daysFor('security_and_audit'))
             : null;
 
+        // Procedure consents: redaction, not deletion, on the 1,825-day class period. The row keeps the
+        // attestation, the outcome and the dates so "was this consented to" stays answerable; the name
+        // and the discussion text do not survive.
+        $consentService = $schedule->isActive()
+            ? $app->procedureConsentRetention($schedule->daysFor('clinical_and_procedure'))
+            : null;
+
         if (!$confirmed) {
             $plan = $service->plan();
             $referrals = $referralService->plan();
@@ -2108,6 +2186,17 @@ function retentionPurge(Application $app, array $options): int
                 }
             }
 
+            if ($consentService !== null) {
+                $consents = $consentService->plan();
+
+                printf(
+                    "         %d procedure consent(s) would be redacted (%d days, cutoff %s)\n",
+                    $consents['eligible'],
+                    $consents['days'],
+                    $consents['cutoff'],
+                );
+            }
+
             echo "Nothing changed. Re-run with --yes to redact." . PHP_EOL;
 
             return 1;
@@ -2119,6 +2208,7 @@ function retentionPurge(Application $app, array $options): int
         $dispatchRunResult = $dispatchRunService?->purge('cli:retention', $batch);
         $uploadResult = $uploadService?->purge('cli:retention', $batch);
         $securityResult = $securityService?->purge('cli:retention', $batch);
+        $consentResult = $consentService?->purge('cli:retention', $batch);
     } catch (Throwable $exception) {
         fwrite(STDERR, 'Retention failed: ' . $exception->getMessage() . PHP_EOL);
 
@@ -2156,12 +2246,26 @@ function retentionPurge(Application $app, array $options): int
     }
 
     if ($securityResult !== null) {
+        // One line per table rather than a sentence naming two: the class gained a third table on
+        // 27 November 2026, and a hand-written sentence is how a counter goes missing from the report
+        // that is supposed to account for it.
+        foreach ($securityResult['by_table'] as $table => $rows) {
+            printf(
+                "removed %d %s row(s) (%d batch(es), cutoff %s)\n",
+                $rows,
+                str_replace('_', ' ', $table),
+                $securityResult['batches'],
+                $securityResult['cutoff'],
+            );
+        }
+    }
+
+    if ($consentResult !== null) {
         printf(
-            "removed %d audit row(s) and %d sign-in attempt row(s) in %d batch(es), cutoff %s\n",
-            $securityResult['by_table']['audit_events'] ?? 0,
-            $securityResult['by_table']['login_attempts'] ?? 0,
-            $securityResult['batches'],
-            $securityResult['cutoff'],
+            "redacted %d procedure consent(s) in %d batch(es), cutoff %s\n",
+            $consentResult['redacted'],
+            $consentResult['batches'],
+            $consentResult['cutoff'],
         );
     }
 
@@ -2200,7 +2304,12 @@ function retentionPurge(Application $app, array $options): int
         ));
     }
 
-    if ($result['remaining'] || $documentResult['remaining'] || ($securityResult['remaining'] ?? false)) {
+    if (
+        $result['remaining']
+        || $documentResult['remaining']
+        || ($securityResult['remaining'] ?? false)
+        || ($consentResult['remaining'] ?? false)
+    ) {
         echo "More rows remain; run the command again." . PHP_EOL;
     }
 
@@ -2356,8 +2465,19 @@ function demoSeed(Application $app, array $options): int
     return 0;
 }
 
-function printDiagnostics(Application $app): int
+/**
+ * `diag` prints everything; `diag --quiet` prints only what is wrong.
+ *
+ * The cron entry runs the quiet form so that cron's own mail — which fires on any output from a
+ * successful run — means something. A daily mail that always arrives is a mail nobody reads, and
+ * that is how a failing backup stays invisible for a month. The exit code is unchanged: 1 when a
+ * check fails, either way.
+ *
+ * @param list<string> $options
+ */
+function printDiagnostics(Application $app, array $options = []): int
 {
+    $quiet = in_array('--quiet', $options, true);
     $failed = 0;
 
     try {
@@ -2369,15 +2489,76 @@ function printDiagnostics(Application $app): int
     }
 
     foreach ($checks as $check) {
-        if ($check['state'] === 'fail') {
+        $isFailure = $check['state'] === 'fail';
+
+        if ($isFailure) {
             $failed++;
         }
+
+        if ($quiet && !$isFailure) {
+            continue;
+        }
+
         printf("[%-4s] %-22s %s\n", strtoupper($check['state']), $check['label'], $check['value']);
     }
 
-    echo PHP_EOL . ($failed === 0 ? "No failing checks.\n" : $failed . " check(s) failing.\n");
+    if (!$quiet) {
+        echo PHP_EOL . ($failed === 0 ? "No failing checks.\n" : $failed . " check(s) failing.\n");
+    } elseif ($failed !== 0) {
+        echo PHP_EOL . $failed . " check(s) failing.\n";
+    }
 
     return $failed === 0 ? 0 : 1;
+}
+
+/**
+ * Removes daily log files older than the retention window.
+ *
+ * Nothing pruned them before, so `var/logs` grew by a file a day forever — and every file holds
+ * patient references, which means the directory was a growing store of personal data with no
+ * period attached to it. Thirty days is an operational window, not a retention decision: it keeps
+ * enough history to diagnose a problem reported after a holiday, and the clinical retention
+ * schedule is unaffected because these are diagnostics, not records.
+ *
+ * @param list<string> $options
+ */
+function pruneLogs(Application $app, array $options): int
+{
+    $days = 30;
+
+    foreach ($options as $option) {
+        if (preg_match('/^--days=(\d+)$/', $option, $matches) === 1) {
+            $days = max(1, (int) $matches[1]);
+        }
+    }
+
+    if (in_array('--dry-run', $options, true)) {
+        $cutoff = time() - ($days * 86400);
+        $kept = 0;
+        $removed = 0;
+
+        foreach (glob($app->config()->logDirectory() . DIRECTORY_SEPARATOR . 'app-*.log') ?: [] as $file) {
+            $modified = filemtime($file);
+
+            if ($modified !== false && $modified < $cutoff) {
+                echo 'would remove ' . $file . PHP_EOL;
+                $removed++;
+            } else {
+                $kept++;
+            }
+        }
+
+        echo $removed . ' file(s) older than ' . $days . ' days, ' . $kept . ' kept.' . PHP_EOL;
+
+        return 0;
+    }
+
+    $result = $app->logReader()->prune($days);
+
+    echo 'removed ' . $result['removed'] . ' file(s) older than ' . $days . ' days, '
+        . $result['kept'] . ' kept.' . PHP_EOL;
+
+    return 0;
 }
 
 function generatePassword(): string

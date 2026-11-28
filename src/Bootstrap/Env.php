@@ -58,15 +58,29 @@ final class Env
         }
     }
 
+    /**
+     * A real environment variable wins over the parsed file.
+     *
+     * It used to be the other way round, which made the file authoritative and the process
+     * environment decorative. That is backwards for the one case that matters: a host, a container
+     * or a systemd unit that sets `APP_ENV=production` expects that to be what the application runs
+     * as, and a stale `.env` left behind by an earlier deployment would silently win instead —
+     * including for `APP_DEBUG` and `SESSION_SECURE`. The file is a convenience for workstations;
+     * the environment is what an operator sets deliberately.
+     *
+     * An empty value counts as unset, so `DB_NAME=` exported by an incomplete script does not blank
+     * out a working file.
+     */
     public static function get(string $key, ?string $default = null): ?string
     {
-        if (array_key_exists($key, self::$values)) {
-            return self::$values[$key];
+        $fromEnv = getenv($key);
+
+        if ($fromEnv !== false && $fromEnv !== '') {
+            return $fromEnv;
         }
 
-        $fromEnv = getenv($key);
-        if ($fromEnv !== false) {
-            return $fromEnv;
+        if (array_key_exists($key, self::$values)) {
+            return self::$values[$key];
         }
 
         return $default;

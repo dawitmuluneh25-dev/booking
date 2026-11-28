@@ -242,6 +242,19 @@ composer cs       # PSR-12
 composer check    # all three
 ```
 
+Coverage is measured in CI, not by `composer check`, because it needs a driver (`pcov`) and roughly
+triples the run. To measure it locally:
+
+```powershell
+php -d opcache.enable_cli=0 -d extension=php_pcov.dll vendor/bin/phpunit --coverage-clover build/coverage.xml
+php bin/coverage-check.php build/coverage.xml
+```
+
+`pcov` is a PECL extension and is not part of the portable toolchain in `.tools/`; the command above
+assumes the DLL is in `php/ext`. `tests/coverage-floor.txt` holds the floor, and `coverage-check.php`
+exits 2 — never 0 — when the report or the floor cannot be read, so a coverage step that quietly
+stops producing a report cannot pass as green.
+
 ### Step 11 — Commit
 
 ```powershell
@@ -282,6 +295,7 @@ The full deployment procedure is a separate runbook; the shape is:
 | `composer stan` | Static analysis (level 9) |
 | `composer cs` / `composer cs:fix` | Code style check / fix |
 | `composer check` | Style + static analysis + tests |
+| `php bin/coverage-check.php [build/coverage.xml]` | Compare a clover report with `tests/coverage-floor.txt` (exit 1 below the floor, 2 unreadable) |
 | `php bin/console doctor` | Runtime/database/migration health |
 | `php bin/console migrate [--dry-run]` | Apply pending migrations |
 | `php bin/console migrate:status` | Show applied/pending + checksum drift |
@@ -297,7 +311,9 @@ The full deployment procedure is a separate runbook; the shape is:
 | `php bin/console user:reactivate <email> --actor=<email>` | Restore a suspended account |
 | `php bin/console outbox:list [--limit=20]` | Inspect queued notifications |
 | `php bin/console outbox:dispatch [--limit=20]` | Deliver due notifications (cron) |
-| `php bin/console diag` | Print the operational checks (exits 1 on a failure) |
+| `php bin/console diag [--quiet]` | Print the operational checks (exits 1 on a failure); `--quiet` prints only failures |
+| `php bin/console logs:prune [--days=30] [--dry-run]` | Delete daily log files older than the window |
+| `php bin/console config:check` | Print the configuration facts `boot()` refuses to start without (exit 1 on error) |
 | `php bin/console db:backup [--prune=14] [--require-encryption]` | Write a logical backup to `var/backups/`; encrypted when `BACKUP_ENCRYPTION_KEY` is set, and `--require-encryption` exits 2 rather than write a plaintext one |
 | `php bin/console db:backup --key` | Print a new `BACKUP_ENCRYPTION_KEY` and exit; storing nothing |
 | `php bin/console db:backups` | List backups with size, age, and whether each one is encrypted |
@@ -647,13 +663,15 @@ their reason. Tested by `ReservationConcurrencyTest` (20 operating-system proces
 
 | Task | Command | Cadence |
 |---|---|---|
-| Health check | `php bin/console doctor` / `diag` | after deploy, daily |
+| Health check | `php bin/console doctor` / `diag --quiet` | after deploy, daily (the quiet form prints only failures, so cron's own mail means something) |
 | Backup | `php bin/console db:backup --prune=14` | hourly, off the host afterwards |
 | Restore proof | `php bin/console db:restore-drill` | weekly, and after any schema change |
 | Notification delivery | `php bin/console outbox:dispatch --limit=20` | every minute |
 | Retention sweep (bookings, referrals and their files) | `php bin/console retention:purge --yes` | monthly |
 | Log review | `php bin/console logs:review --level=error` | after an incident |
+| Log pruning | `php bin/console logs:prune --days=30` | monthly — daily files otherwise accumulate patient references with no period attached |
 | CI result for a commit | `php bin/ci-status.php` | after every push |
+| Coverage floor | `php bin/coverage-check.php build/coverage.xml` | CI, and before raising `tests/coverage-floor.txt` |
 
 `db:backup` never calls `mysqldump`: the dump is produced with PDO, so it works where `exec()` is
 disabled. A drill restores into `booking_app_drill` (or the database given with `--database=`) and

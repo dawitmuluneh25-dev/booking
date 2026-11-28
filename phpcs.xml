@@ -12,6 +12,7 @@
          a comment pretending to be a check. -->
     <file>bin/console.php</file>
     <file>bin/ci-status.php</file>
+    <file>bin/coverage-check.php</file>
 
     <arg name="extensions" value="php"/>
     <arg name="colors"/>

@@ -207,10 +207,10 @@ final class ReleaseGates
             return [
                 'state' => self::MET,
                 'detail' => ($this->facts->retentionValidationDetail ?? 'The validation record matches the'
-                    . ' schedule this build executes.') . ' One class still has a period and no sweep'
-                    . ' (clinical_and_procedure, because `procedures` is a catalogue and its milestones belong'
-                    . ' to appointments); that is a coverage gap reported by retention:plan, not a validation'
-                    . ' gap, and it does not make the period wrong.',
+                    . ' schedule this build executes.') . ' Every class in the schedule has a sweep:'
+                    . ' clinical_and_procedure closed on 27 November 2026, when procedure_consents became'
+                    . ' the table that class redacts. Coverage is reported separately by retention:plan;'
+                    . ' this row is about the periods, not about the code.',
             ];
         }
 

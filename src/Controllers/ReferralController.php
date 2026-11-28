@@ -30,6 +30,7 @@ use App\Domain\Priority;
 use App\Domain\Procedure;
 use App\Domain\ProcedureRepository;
 use App\Domain\Referral;
+use App\Domain\ReferralAccessResolver;
 use App\Domain\ReferralNotFoundException;
 use App\Domain\ReferralRepository;
 use App\Domain\ReferralStatus;
@@ -136,6 +137,7 @@ final class ReferralController
         private readonly ConsentRepository $consents,
         private readonly RecordProcedureConsent $recordConsentCommand,
         private readonly WithdrawConsent $withdrawConsentCommand,
+        private readonly ReferralAccessResolver $referralAccess,
         private readonly string $timezone,
     ) {
     }
@@ -210,6 +212,20 @@ final class ReferralController
 
         if ($referral === null) {
             throw new HttpException(404);
+        }
+
+        // SEC 8.4: a refusal is 404, never 403. The route's permission admits the page; this decides
+        // the object, which the route cannot. Without it, any account holding the triage permission
+        // could read any referral whose reference it could guess or had seen once — the reference is
+        // short and human-readable by design. `DocumentController`, `UploadReferralDocument` and
+        // `DocumentAccessService` all ask the same resolver; this page was the one that did not.
+        //
+        // The order matters: existence is checked first, then access, and both answer the same way,
+        // so the response does not distinguish "no such referral" from "not yours".
+        $user = $this->gate->user();
+
+        if ($user === null || !$this->referralAccess->canView($user, $referral)) {
+            throw HttpException::notFound();
         }
 
         return $this->detail($referral, [], Session::pullFlash('notice'), 200);

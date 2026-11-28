@@ -40,7 +40,8 @@ jobs:
           php-version: '8.3'
           # fileinfo is required by DocumentStorageTest: without it that test skips, and a
           # skipped test is a failed build here.
-          extensions: pdo, pdo_mysql, mbstring, json, openssl, fileinfo
+          # pcntl enforces --enforce-time-limit: without it PHPUnit warns and the warning fails the build.
+          extensions: pdo, pdo_mysql, mbstring, json, openssl, fileinfo, pcntl
           coverage: none
 
       - name: Validate composer.json
@@ -57,6 +58,17 @@ jobs:
           sed -i 's/^DB_NAME=.*/DB_NAME=booking_app/' .env
           sed -i 's/^DB_USER=.*/DB_USER=root/' .env
           sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=root/' .env
+
+      # A committed .env is a committed secret: `git rm --cached` does not remove it from history,
+      # so the only useful moment to catch it is before the push. The pattern covers `.env`,
+      # `.env.local`, `.env.bak-20261127` and `.env.production`; `.env.example` is the one file
+      # named like that which is supposed to be here, and it holds placeholders rather than values.
+      - name: No environment file is tracked
+        run: |
+          if git ls-files | grep -E '(^|/)\.env(\.|$)' | grep -vE '(^|/)\.env\.example$'; then
+            echo "A .env file is tracked. Remove it from the index — a secret stays in history." >&2
+            exit 1
+          fi
 
       - name: Wait for MySQL
         run: |
@@ -95,6 +107,17 @@ jobs:
             }
             END { exit bad }'
 
+      # The runtime has no third-party dependencies, so the first command is a fast no-op today and
+      # a real check the day one is added. The second is the one that can actually fail: the dev
+      # toolchain is where a compromised package would arrive, and `composer audit` reads the
+      # advisory database rather than a hand-maintained list. `--locked` audits what composer.lock
+      # pins, so the answer describes what is installed here and not what a fresh install might pick.
+      - name: Audit runtime dependencies
+        run: composer audit --locked --no-dev --format=summary
+
+      - name: Audit the dev toolchain
+        run: composer audit --locked --format=summary
+
       - name: Code style
         run: composer cs
 
@@ -104,8 +127,13 @@ jobs:
       # Runs here rather than through `composer check` so the suite can fail on a skip.
       # A skipped test in CI means a capability is unproven, and an unproven capability
       # must not carry a green build.
+      #
+      # --enforce-time-limit pairs with defaultTimeLimit in phpunit.xml. It is passed here
+      # rather than set as an XML attribute because enforcement needs ext-pcntl, which the
+      # developer's Windows PHP does not ship — enabling it in the file would make every local
+      # run red with a runner warning. Linux has it, so the gate enforces the bound.
       - name: Tests (a skipped test fails the build)
-        run: composer test -- --fail-on-skipped
+        run: composer test -- --fail-on-skipped --enforce-time-limit
 
   # The production host runs MariaDB 10.11, not MySQL 8. The two engines disagree on
   # real DDL: `ALTER TABLE ... DROP CHECK` is MySQL-only and MariaDB requires
@@ -138,7 +166,8 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo, pdo_mysql, mbstring, json, openssl, fileinfo
+          # pcntl enforces --enforce-time-limit: without it PHPUnit warns and the warning fails the build.
+          extensions: pdo, pdo_mysql, mbstring, json, openssl, fileinfo, pcntl
           coverage: none
 
       - name: Install dependencies
@@ -191,4 +220,95 @@ jobs:
             END { exit bad }'
 
       - name: Tests on MariaDB (a skipped test fails the build)
-        run: composer test -- --fail-on-skipped
+        run: composer test -- --fail-on-skipped --enforce-time-limit
+
+  # Coverage is measured in its own job rather than inside the quality gate. pcov slows the
+  # suite down enough that folding it in would take the gate from minutes to most of an hour,
+  # and the gate is the job a developer waits for. A separate job keeps the fast answer fast
+  # and still fails the build.
+  #
+  # The floor lives in `tests/coverage-floor.txt` and is read by `bin/coverage-check.php`.
+  # It only ever moves up: raising it is an ordinary commit, lowering it needs a reason in the
+  # message. A suite that gained tests but lost coverage is a suite that gained untested code.
+  coverage:
+    name: Coverage floor
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: booking_app
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --protocol=tcp -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          # Same extension list as the quality gate, plus pcov for the measurement.
+          extensions: pdo, pdo_mysql, mbstring, json, openssl, fileinfo, pcntl
+          coverage: pcov
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Configure environment
+        run: |
+          cp .env.example .env
+          sed -i 's/^DB_HOST=.*/DB_HOST=127.0.0.1/' .env
+          sed -i 's/^DB_PORT=.*/DB_PORT=3306/' .env
+          sed -i 's/^DB_NAME=.*/DB_NAME=booking_app/' .env
+          sed -i 's/^DB_USER=.*/DB_USER=root/' .env
+          sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=root/' .env
+
+      - name: Wait for MySQL
+        run: |
+          for attempt in $(seq 1 30); do
+            if mysqladmin ping --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot --silent; then
+              echo "MySQL is accepting connections after ${attempt} attempt(s)."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "MySQL did not become reachable." >&2
+          exit 1
+
+      - name: Provision the scratch schema
+        run: |
+          mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot \
+            -e 'CREATE DATABASE IF NOT EXISTS booking_app_migration_test CHARACTER SET utf8mb4'
+
+      - name: Apply migrations
+        run: php bin/console migrate
+
+      # The same run the quality gate makes, plus a clover report. `--do-not-cache-result`
+      # because a CI runner starts cold: the cache would only be written and thrown away.
+      - name: Measure coverage
+        run: |
+          mkdir -p build
+          php vendor/bin/phpunit --fail-on-skipped --enforce-time-limit \
+            --do-not-cache-result --coverage-clover build/coverage.xml
+
+      # Exits 2 if the report or the floor cannot be read, so a coverage step that silently
+      # stopped producing a report cannot pass as a green build.
+      - name: Enforce the floor
+        run: php bin/coverage-check.php build/coverage.xml
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-clover
+          path: build/coverage.xml
+          if-no-files-found: warn

@@ -10,8 +10,10 @@ use App\Database\Connection;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\Medium;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Tests\Support\ReleasesDatabase;
 
 /**
  * ATDS 22.5, as a measurement rather than a claim: twenty clients, one slot.
@@ -26,8 +28,11 @@ use RuntimeException;
  * would hide a deadlock behind a passing assertion.
  */
 #[Group('concurrency')]
+#[Medium]
 final class ReservationConcurrencyTest extends TestCase
 {
+    use ReleasesDatabase;
+
     private const CONTENDERS = 20;
 
     /** A Tuesday far enough away that no real booking can be sitting on it. */
@@ -101,6 +106,13 @@ final class ReservationConcurrencyTest extends TestCase
         }
 
         $this->removeTree($this->workDirectory);
+
+        // Twenty child processes each open their own connection; this parent handle must not be the
+        // one that holds a lock after the race. A leak here would block the next class's DDL for the
+        // full metadata-lock wait.
+        if ($this->rollBackBeforeRelease($this->pdo)) {
+            self::fail('The concurrency test left a transaction open on the parent connection.');
+        }
 
         $this->pdo = null;
         $this->actorUserId = 0;

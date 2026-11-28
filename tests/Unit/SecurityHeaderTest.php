@@ -104,6 +104,7 @@ final class SecurityHeaderTest extends TestCase
             $router,
             new View(dirname(__DIR__, 2) . '/templates'),
             new Logger(sys_get_temp_dir() . '/header-tests'),
+            dirname(__DIR__, 2) . '/templates',
         );
     }
 }

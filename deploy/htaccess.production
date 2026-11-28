@@ -4,14 +4,26 @@
 # whatever .htaccess is in public_html and republishes only the application files.
 #
 # Legacy paths are redirected here because the live site this replaces served them, and
-# referrers hold printed links and bookmarks. Keep the order: redirects, then the front
-# controller.
+# referrers hold printed links and bookmarks. Keep the order: HTTPS, redirects, then the
+# front controller.
 
 Options -Indexes
 DirectoryIndex index.php
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
+
+    # HTTPS first, before any other rule. The application sets `Secure` on every session cookie
+    # in production, so a request that arrives over plain HTTP gets a session cookie the browser
+    # will not send back — the sign-in appears to succeed and the next click is anonymous. The
+    # redirect is what stops that happening, and doing it before the legacy rules means a printed
+    # `http://` link to `/procedures` takes two hops, not three.
+    #
+    # `%{HTTP_HOST}` is taken from the request, which is why this is a redirect and not a
+    # canonical-host rewrite: the host is whatever the client asked for, and the application's
+    # own Host allow-list rejects an unknown one on the next request.
+    RewriteCond %{HTTPS} !=on
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 
     # ADR-013 (accepted 2026-11-17): referrals are the clinical intake, `bookings` has no
     # public route, and there is no anonymous submission. `/request` used to accept one;
@@ -59,9 +71,14 @@ DirectoryIndex index.php
 
 AddType application/manifest+json .webmanifest
 
+# `always`, not a bare `set`. `Header set` applies to the 2xx/3xx table only, so a 404, a 500 or a
+# PHP fatal is served without the headers — which is exactly when a browser is most likely to be
+# asked to render attacker-influenced content, and exactly when HSTS matters least but the other
+# three matter most. With `always` the headers are on every response the server produces,
+# including the ones the application never got to emit.
 <IfModule mod_headers.c>
-    Header set X-Content-Type-Options "nosniff"
-    Header set X-Frame-Options "DENY"
-    Header set Referrer-Policy "strict-origin-when-cross-origin"
-    Header set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
 </IfModule>

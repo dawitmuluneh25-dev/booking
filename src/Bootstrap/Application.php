@@ -8,7 +8,6 @@ use App\Database\Connection;
 use App\Database\DatabaseBackup;
 use App\Database\Migrator;
 use App\Database\PdoTransaction;
-use LogicException;
 use App\Domain\AccountRequestAttempts;
 use App\Domain\AccountRequestRepository;
 use App\Domain\AccountRequestThrottle;
@@ -109,6 +108,8 @@ use App\Domain\ClinicalDocumentRetentionService;
 use App\Domain\DispatchRunRepository;
 use App\Domain\DispatchRunRetentionRepository;
 use App\Domain\DispatchRunRetentionService;
+use App\Domain\ProcedureConsentRetentionRepository;
+use App\Domain\ProcedureConsentRetentionService;
 use App\Domain\SecurityAuditRetentionRepository;
 use App\Domain\SecurityAuditRetentionService;
 use App\Domain\UserRepository;
@@ -154,6 +155,7 @@ use App\Repositories\PdoPatientRelationshipRepository;
 use App\Repositories\PdoPhysicianProfileRepository;
 use App\Repositories\PdoEscalationRouteRepository;
 use App\Repositories\PdoPractitionerCredentialRepository;
+use App\Repositories\PdoProcedureConsentRetentionRepository;
 use App\Repositories\PdoProcedureMilestoneRepository;
 use App\Repositories\PdoProcedureRepository;
 use App\Repositories\PdoUrgentCaseRepository;
@@ -174,7 +176,9 @@ use App\Support\LogReader;
 use App\Support\View;
 use App\Validation\Validator;
 use DateTimeZone;
+use LogicException;
 use PDO;
+use RuntimeException;
 
 /**
  * Composition root: the only place that knows how the pieces are wired.
@@ -370,6 +374,8 @@ final class Application
 
     private ?ClinicalDocumentRetentionRepository $clinicalDocumentRetentionRepository = null;
 
+    private ?ProcedureConsentRetentionRepository $procedureConsentRetentionRepository = null;
+
     private ?AuditTrail $auditTrail = null;
 
     private ?ProcedureRepository $procedures = null;
@@ -402,6 +408,22 @@ final class Application
         $config = new Config($root);
         date_default_timezone_set($config->timezone());
 
+        // A production host that is misconfigured should fail here, once, with a message — not on
+        // the first request that happens to reach the code the misconfiguration affects. In
+        // practice that meant `APP_DEBUG=true` serving stack traces and `SESSION_SECURE=false`
+        // issuing a cookie the browser will not send, both of which look like working software
+        // until somebody notices. `config:check` prints the same findings for a host that cannot
+        // boot; this throws so a boot that would serve traffic badly serves none instead.
+        $configurationErrors = ConfigurationCheck::errors(ConfigurationCheck::inspect($config));
+
+        if ($configurationErrors !== []) {
+            throw new RuntimeException(
+                'This configuration cannot serve traffic:' . PHP_EOL . '  - '
+                . implode(PHP_EOL . '  - ', $configurationErrors)
+                . PHP_EOL . 'Run `php bin/console config:check` for the full report.'
+            );
+        }
+
         $router = new Router();
 
         $application = new self(
@@ -425,6 +447,10 @@ final class Application
                 $application->gate()->authenticate();
             },
         );
+
+        // A console run gets the same correlation id an HTTP request does, so `retention:purge` and
+        // the request that triggered it can be told apart in the log without guessing from timestamps.
+        $application->logger()->withRequestId($application->requestId());
 
         /** @var callable(Application): void $routes */
         $routes = require $root . '/routes/web.php';
@@ -1197,6 +1223,17 @@ final class Application
         return new SecurityAuditRetentionService($repository, new RetentionPolicy($days));
     }
 
+    public function procedureConsentRetention(int $days): ProcedureConsentRetentionService
+    {
+        $repository = $this->procedureConsentRetentionRepository
+            ??= new PdoProcedureConsentRetentionRepository($this->pdo());
+
+        // `clinical_and_procedure` is 1,825 days, so the period comes from `daysFor()` and not from
+        // `retentionDays()`: falling back to the 2,557-day default would keep consent detail two years
+        // past the period Legal adopted, which is the opposite mistake to the security class's.
+        return new ProcedureConsentRetentionService($repository, new RetentionPolicy($days));
+    }
+
     public function dispatchRuns(): DispatchRunRepository
     {
         return $this->dispatchRuns ??= new PdoDispatchRunRepository($this->pdo());
@@ -1295,7 +1332,9 @@ final class Application
     public function bookings(): BookingService
     {
         return new BookingService(
-            new PdoBookingRepository($this->pdo()),
+            // The application's unit of work, not a second one: a booking write can then join a
+            // caller's transaction instead of opening one MySQL would refuse.
+            new PdoBookingRepository($this->pdo(), $this->transaction()),
             new Validator(),
             new DateTimeZone($this->config->timezone()),
             $this->calendar(),
@@ -1308,7 +1347,9 @@ final class Application
             $this->router,
             $this->view,
             $this->logger,
+            $this->root('templates'),
             $this->config->debug(),
+            $this->requestId(),
         );
     }
 }

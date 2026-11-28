@@ -7,6 +7,7 @@ namespace Tests\Unit;
 use App\Domain\Role;
 use App\Domain\ValidationException;
 use App\Security\Auth;
+use App\Security\Csrf;
 use App\Security\InvalidCredentialsException;
 use App\Security\InvalidResetTokenException;
 use App\Security\PasswordHasher;
@@ -45,6 +46,28 @@ final class AuthTest extends TestCase
         self::assertSame(self::EMAIL, $user->email);
         self::assertTrue($this->auth->check());
         self::assertSame(self::EMAIL, $this->auth->user()?->email);
+    }
+
+    /**
+     * The CSRF token does not survive a privilege change.
+     *
+     * `Session::regenerate()` replaces the session id, but the token is a value *inside* the
+     * session, so it used to persist across sign-in and sign-out. A token read from a page served
+     * before authentication — a shared machine, a cached form — stayed valid against the
+     * authenticated session, which is precisely the window CSRF protection exists to close.
+     */
+    public function testTheCsrfTokenIsRotatedOnSignInAndSignOut(): void
+    {
+        $beforeSignIn = Csrf::token();
+
+        $this->auth->attempt(self::EMAIL, self::PASSWORD, '127.0.0.1');
+
+        $afterSignIn = Csrf::token();
+        self::assertNotSame($beforeSignIn, $afterSignIn);
+
+        $this->auth->logout();
+
+        self::assertNotSame($afterSignIn, Csrf::token());
     }
 
     public function testItRejectsAWrongPassword(): void

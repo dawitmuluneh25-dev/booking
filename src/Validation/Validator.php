@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Validation;
 
 use DateTimeImmutable;
+use LogicException;
 
 /**
  * Small allowlist validator. Rules are declared per field, never derived from
@@ -66,7 +67,12 @@ final class Validator
             'email' => $value !== '' && filter_var($value, FILTER_VALIDATE_EMAIL) === false
                 ? $label . ' is not a valid email address.'
                 : null,
-            default => null,
+            // A rule the validator does not know used to pass silently. That is the worst possible
+            // behaviour for a validator: a typo in a rules array (`'requird'`, `'nullable'`) turned a
+            // required field into an unvalidated one, and the form still looked like it was being
+            // checked. Throwing makes the mistake visible on the first request that uses the field,
+            // and `ValidatorTest` asserts it so the branch cannot be quietly removed.
+            default => throw new LogicException('Unknown validation rule: ' . $rule),
         };
     }
 

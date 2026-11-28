@@ -31,10 +31,11 @@ final class HealthController
             $pdo->query('SELECT 1');
             $checks['database'] = 'ok';
 
-            $migrations = $pdo->query('SELECT COUNT(*) FROM schema_migrations');
-            if ($migrations !== false) {
-                $checks['migrations'] = (string) $migrations->fetchColumn();
-            }
+            // The migration count used to be published here, and it was the one number on an
+            // unauthenticated endpoint that described the deployment rather than the process: how
+            // many migrations exist, and so how old this build is. It is diagnostics, and the admin
+            // diagnostics page already shows it (`diag`, `migrate:status`). Liveness answers one
+            // question — can this instance serve a request — and a monitor needs nothing else.
         } catch (Throwable) {
             $checks['database'] = 'unavailable';
             $status = 503;

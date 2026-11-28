@@ -153,6 +153,44 @@ final class LogReader
         return self::LEVELS[strtolower($level)] ?? 0;
     }
 
+    /**
+     * Deletes log files whose last write is older than `$days`.
+     *
+     * The date is read from the filename (`app-YYYY-MM-DD.log`), not from the modification time.
+     * A file copied, restored from a backup, or touched by a rotation carries an mtime that says
+     * when it was handled rather than when it was written, and pruning on that would either keep a
+     * year of records or delete yesterday's. The filename is the day the records belong to.
+     *
+     * The current day's file is never a candidate, whatever the arithmetic says.
+     *
+     * @return array{removed: int, kept: int}
+     */
+    public function prune(int $days): array
+    {
+        $days = max(1, $days);
+        $cutoff = gmdate('Y-m-d', time() - $days * 86400);
+        $removed = 0;
+        $kept = 0;
+
+        foreach (glob($this->directory . DIRECTORY_SEPARATOR . 'app-*.log') ?: [] as $path) {
+            $name = basename($path);
+            $date = substr($name, 4, 10);
+
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1 || $date >= $cutoff) {
+                $kept++;
+                continue;
+            }
+
+            if (@unlink($path)) {
+                $removed++;
+            } else {
+                $kept++;
+            }
+        }
+
+        return ['removed' => $removed, 'kept' => $kept];
+    }
+
     public function oldestTimestamp(): ?DateTimeImmutable
     {
         $files = $this->files();

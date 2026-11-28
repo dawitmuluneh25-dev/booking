@@ -632,6 +632,7 @@ return static function (Application $app): void {
         $app->consents(),
         $app->recordProcedureConsent(),
         $app->withdrawConsent(),
+        $app->referralAccess(),
         $app->config()->timezone(),
     );
 
