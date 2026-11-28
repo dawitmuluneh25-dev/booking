@@ -11,9 +11,9 @@ use App\Security\Auth;
 use App\Security\Gate;
 use App\Support\BackupFile;
 use App\Support\Diagnostics;
+use App\Support\DiagnosticsFactory;
 use App\Support\LogRecord;
 use App\Support\View;
-use Closure;
 use Throwable;
 
 /**
@@ -22,12 +22,11 @@ use Throwable;
  */
 final class AdminDiagnosticsController
 {
-    /** @param Closure(): Diagnostics $factory */
     public function __construct(
         private readonly View $view,
         private readonly Auth $auth,
         private readonly Gate $gate,
-        private readonly Closure $factory,
+        private readonly DiagnosticsFactory $factory,
     ) {
     }
 
@@ -52,7 +51,7 @@ final class AdminDiagnosticsController
         $unavailable = false;
 
         try {
-            $diagnostics = ($this->factory)();
+            $diagnostics = $this->factory->diagnostics();
             $checks = $diagnostics->checks();
             $outbox = $diagnostics->outbox();
             $bookings = $diagnostics->bookingCounts();

@@ -12,6 +12,7 @@ use App\Domain\DocumentQuarantinedException;
 use App\Domain\DocumentReviewException;
 use App\Domain\DocumentScanStatus;
 use App\Domain\DocumentWorkspace;
+use App\Domain\DocumentWorkspaceFactory;
 use App\Domain\Permission;
 use App\Domain\Referral;
 use App\Domain\UploadedFile;
@@ -38,14 +39,13 @@ use Throwable;
 final class DocumentController
 {
     /**
-     * @param Closure(): DocumentWorkspace $workspace
-     * @param (Closure(): string)|null   $now
+     * @param (Closure(): string)|null $now A time source for tests, not a service dependency.
      */
     public function __construct(
         private readonly View $view,
         private readonly Gate $gate,
         private readonly Logger $logger,
-        private readonly Closure $workspace,
+        private readonly DocumentWorkspaceFactory $workspace,
         private readonly string $timezone,
         private readonly string $baseUrl,
         private readonly int $maxBytes,
@@ -330,6 +330,6 @@ final class DocumentController
 
     private function workspace(): DocumentWorkspace
     {
-        return ($this->workspace)();
+        return $this->workspace->documentWorkspace();
     }
 }

@@ -19,5 +19,5 @@ namespace App\Domain;
  */
 interface BookingServiceFactory
 {
-    public function make(): BookingService;
+    public function bookingService(): BookingService;
 }

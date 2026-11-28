@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Bootstrap;
 
 use App\Database\Connection;
+use App\Database\ConnectionFactory;
 use App\Database\DatabaseBackup;
 use App\Database\Migrator;
 use App\Database\PdoTransaction;
@@ -44,6 +45,7 @@ use App\Domain\CreateUserAccount;
 use App\Domain\DocumentRepository;
 use App\Domain\DocumentStorage;
 use App\Domain\DocumentWorkspace;
+use App\Domain\DocumentWorkspaceFactory;
 use App\Domain\PatientRelationshipRepository;
 use App\Domain\ReferralAccessPolicy;
 use App\Domain\ReferralAccessResolver;
@@ -86,6 +88,7 @@ use App\Domain\ContentRepository;
 use App\Domain\PublishContent;
 use App\Domain\WithdrawContent;
 use App\Domain\ScheduleWorkspace;
+use App\Domain\ScheduleWorkspaceFactory;
 use App\Domain\ScheduleRepository;
 use App\Domain\ScheduleBoard;
 use App\Domain\RescheduleAppointment;
@@ -172,6 +175,7 @@ use App\Security\Auth;
 use App\Security\Gate;
 use App\Security\PasswordHasher;
 use App\Support\Diagnostics;
+use App\Support\DiagnosticsFactory;
 use App\Support\Logger;
 use App\Support\LogReader;
 use App\Support\View;
@@ -187,7 +191,12 @@ use RuntimeException;
  * The database connection is lazy so public pages and the router can be
  * exercised without a database being available.
  */
-final class Application implements BookingServiceFactory
+final class Application implements
+    BookingServiceFactory,
+    ScheduleWorkspaceFactory,
+    DocumentWorkspaceFactory,
+    DiagnosticsFactory,
+    ConnectionFactory
 {
     private ?PDO $pdo = null;
 
@@ -1350,7 +1359,7 @@ final class Application implements BookingServiceFactory
      * one place and makes the route table read as "this controller, with the application's
      * services" instead of a dozen one-line closures whose return types nothing checked.
      */
-    public function make(): BookingService
+    public function bookingService(): BookingService
     {
         return $this->bookings();
     }

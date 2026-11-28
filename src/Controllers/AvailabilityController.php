@@ -116,6 +116,6 @@ final class AvailabilityController
 
     private function service(): BookingService
     {
-        return $this->serviceFactory->make();
+        return $this->serviceFactory->bookingService();
     }
 }

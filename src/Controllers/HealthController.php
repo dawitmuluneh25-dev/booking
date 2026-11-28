@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Database\ConnectionFactory;
 use App\Http\Request;
 use App\Http\Response;
-use Closure;
-use PDO;
 use Throwable;
 
 /**
@@ -16,8 +15,7 @@ use Throwable;
  */
 final class HealthController
 {
-    /** @param Closure(): PDO $pdoFactory */
-    public function __construct(private readonly Closure $pdoFactory)
+    public function __construct(private readonly ConnectionFactory $pdoFactory)
     {
     }
 
@@ -27,7 +25,7 @@ final class HealthController
         $status = 200;
 
         try {
-            $pdo = ($this->pdoFactory)();
+            $pdo = $this->pdoFactory->pdo();
             $pdo->query('SELECT 1');
             $checks['database'] = 'ok';
 

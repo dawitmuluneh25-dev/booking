@@ -29,6 +29,7 @@ use App\Security\PasswordHasher;
 use App\Support\Logger;
 use App\Support\View;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\FixedScheduleWorkspaceFactory;
 use Tests\Support\InMemoryAppointmentRepository;
 use Tests\Support\InMemoryReferralRepository;
 use Tests\Support\InMemoryResourceBlockRepository;
@@ -137,7 +138,7 @@ final class SchedulePageTest extends TestCase
             new View(dirname(__DIR__, 2) . '/templates'),
             new Gate($auth),
             new Logger(sys_get_temp_dir() . '/schedule-pages'),
-            static fn (): ScheduleWorkspace => $workspace,
+            new FixedScheduleWorkspaceFactory($workspace),
             'Africa/Addis_Ababa',
         );
     }

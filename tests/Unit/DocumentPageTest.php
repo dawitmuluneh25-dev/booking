@@ -31,6 +31,7 @@ use App\Support\Logger;
 use App\Support\View;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FakeDocumentScanner;
+use Tests\Support\FixedDocumentWorkspaceFactory;
 use Tests\Support\InMemoryDocumentRepository;
 use Tests\Support\InMemoryDocumentStorage;
 use Tests\Support\InMemoryPhysicianProfileRepository;
@@ -126,7 +127,7 @@ final class DocumentPageTest extends TestCase
             new View(dirname(__DIR__, 2) . '/templates'),
             new Gate($auth),
             new Logger(sys_get_temp_dir() . '/doc-pages'),
-            static fn (): DocumentWorkspace => $workspace,
+            new FixedDocumentWorkspaceFactory($workspace),
             'UTC',
             'http://localhost:8000',
             15 * 1024 * 1024,

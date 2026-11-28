@@ -155,7 +155,7 @@ return static function (Application $app): void {
         $app->view(),
         $app->auth(),
         $app->gate(),
-        static fn () => $app->diagnostics(),
+        $app,
     );
 
     $availability = new AvailabilityController(
@@ -551,7 +551,7 @@ return static function (Application $app): void {
         $app->view(),
         $app->gate(),
         $app->logger(),
-        static fn () => $app->scheduleWorkspace(),
+        $app,
         $app->config()->timezone(),
     );
 
@@ -857,7 +857,7 @@ return static function (Application $app): void {
         $app->view(),
         $app->gate(),
         $app->logger(),
-        static fn () => $app->documentWorkspace(),
+        $app,
         $app->config()->timezone(),
         $app->config()->baseUrl(),
         $app->config()->documentMaxBytes(),
@@ -898,7 +898,7 @@ return static function (Application $app): void {
         RouteAccess::public('single-use status link; possession of the token is the credential'),
     );
 
-    $health = new HealthController(static fn () => $app->pdo());
+    $health = new HealthController($app);
     $router->get(
         '/healthz',
         static fn (Request $request) => $health($request),

@@ -165,7 +165,7 @@ final class BookingController
      */
     private function service(): BookingService
     {
-        return $this->serviceFactory->make();
+        return $this->serviceFactory->bookingService();
     }
 
     /**

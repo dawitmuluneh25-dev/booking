@@ -14,6 +14,7 @@ use App\Domain\Permission;
 use App\Domain\ReferralTransitionException;
 use App\Domain\Resource;
 use App\Domain\ScheduleWorkspace;
+use App\Domain\ScheduleWorkspaceFactory;
 use App\Domain\SlotUnavailableException;
 use App\Domain\ValidationException;
 use App\Http\HttpException;
@@ -25,7 +26,6 @@ use App\Security\Session;
 use App\Support\FormErrors;
 use App\Support\Logger;
 use App\Support\View;
-use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Throwable;
@@ -46,12 +46,11 @@ final class ScheduleController
 
     private const MAX_DURATION = 480;
 
-    /** @param Closure(): ScheduleWorkspace $workspace */
     public function __construct(
         private readonly View $view,
         private readonly Gate $gate,
         private readonly Logger $logger,
-        private readonly Closure $workspace,
+        private readonly ScheduleWorkspaceFactory $workspace,
         private readonly string $timezone,
     ) {
     }
@@ -376,6 +375,6 @@ final class ScheduleController
 
     private function workspace(): ScheduleWorkspace
     {
-        return ($this->workspace)();
+        return $this->workspace->scheduleWorkspace();
     }
 }
