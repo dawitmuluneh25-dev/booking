@@ -6,6 +6,7 @@ namespace App\Controllers;
 
 use App\Domain\BookingNotFoundException;
 use App\Domain\BookingService;
+use App\Domain\BookingServiceFactory;
 use App\Domain\InvalidTransitionException;
 use App\Domain\Permission;
 use App\Domain\SlotUnavailableException;
@@ -18,15 +19,13 @@ use App\Security\Csrf;
 use App\Security\Gate;
 use App\Security\Session;
 use App\Support\View;
-use Closure;
 use Throwable;
 
 final class BookingController
 {
-    /** @param Closure(): BookingService $serviceFactory */
     public function __construct(
         private readonly View $view,
-        private readonly Closure $serviceFactory,
+        private readonly BookingServiceFactory $serviceFactory,
         private readonly string $timezone,
         private readonly Auth $auth,
         private readonly Gate $gate,
@@ -166,7 +165,7 @@ final class BookingController
      */
     private function service(): BookingService
     {
-        return ($this->serviceFactory)();
+        return $this->serviceFactory->make();
     }
 
     /**

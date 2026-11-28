@@ -160,7 +160,7 @@ return static function (Application $app): void {
 
     $availability = new AvailabilityController(
         $app->view(),
-        static fn () => $app->bookings(),
+        $app,
         $app->config()->timezone(),
         $app->auth(),
         $app->calendar(),
@@ -168,7 +168,7 @@ return static function (Application $app): void {
 
     $booking = static fn (): BookingController => new BookingController(
         $app->view(),
-        static fn () => $app->bookings(),
+        $app,
         $app->config()->timezone(),
         $app->auth(),
         $app->gate(),

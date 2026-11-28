@@ -6,6 +6,7 @@ namespace App\Controllers;
 
 use App\Domain\Booking;
 use App\Domain\BookingService;
+use App\Domain\BookingServiceFactory;
 use App\Domain\ClinicCalendar;
 use App\Domain\DaySchedule;
 use App\Http\HttpException;
@@ -13,19 +14,15 @@ use App\Http\Request;
 use App\Http\Response;
 use App\Security\Auth;
 use App\Support\View;
-use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Throwable;
 
 final class AvailabilityController
 {
-    /**
-     * @param Closure(): BookingService $serviceFactory
-     */
     public function __construct(
         private readonly View $view,
-        private readonly Closure $serviceFactory,
+        private readonly BookingServiceFactory $serviceFactory,
         private readonly string $timezone,
         private readonly Auth $auth,
         private readonly ClinicCalendar $calendar,
@@ -119,6 +116,6 @@ final class AvailabilityController
 
     private function service(): BookingService
     {
-        return ($this->serviceFactory)();
+        return $this->serviceFactory->make();
     }
 }

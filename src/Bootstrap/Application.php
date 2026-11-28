@@ -18,6 +18,7 @@ use App\Domain\RejectAccountRequest;
 use App\Domain\RequestAccount;
 use App\Domain\SessionHumanCheck;
 use App\Domain\BookingService;
+use App\Domain\BookingServiceFactory;
 use App\Domain\ClinicCalendar;
 use App\Domain\OpenUrgentReview;
 use App\Domain\NotificationFeedRepository;
@@ -186,7 +187,7 @@ use RuntimeException;
  * The database connection is lazy so public pages and the router can be
  * exercised without a database being available.
  */
-final class Application
+final class Application implements BookingServiceFactory
 {
     private ?PDO $pdo = null;
 
@@ -1339,6 +1340,19 @@ final class Application
             new DateTimeZone($this->config->timezone()),
             $this->calendar(),
         );
+    }
+
+    /**
+     * The composition root is the factory, rather than a closure built per route.
+     *
+     * The controllers ask for a `BookingServiceFactory`; this is the only class that can build
+     * one, because it owns the connection and the unit of work. Delegating keeps the decision in
+     * one place and makes the route table read as "this controller, with the application's
+     * services" instead of a dozen one-line closures whose return types nothing checked.
+     */
+    public function make(): BookingService
+    {
+        return $this->bookings();
     }
 
     private function kernel(): Kernel
