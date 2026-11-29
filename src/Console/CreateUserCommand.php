@@ -40,7 +40,16 @@ final class CreateUserCommand implements Command
         ));
 
         if (count($positional) < 3) {
-            fwrite(STDERR, "Usage: user:create <email> <name> <admin|staff> [--password=…]\n");
+            // The role list is generated from the enum rather than written out: the previous text said
+            // "admin|staff" while the parser accepted all nine cases, so the usage understated what the
+            // command does. A generated list cannot drift from the thing it describes.
+            $roles = implode(', ', array_map(
+                static fn (Role $role): string => $role->value,
+                Role::cases(),
+            ));
+
+            fwrite(STDERR, "Usage: user:create <email> <name> <role> [--password=…]\n");
+            fwrite(STDERR, "Roles: {$roles}\n");
 
             return 1;
         }
