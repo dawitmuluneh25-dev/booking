@@ -17,15 +17,18 @@
  * `approval date`, `PublishContent` refused, and the database CHECK refused independently — the two
  * absent fields, not the missing signature in someone's inbox, were what the system could see.
  *
- * **The effective date moved.** D-01 fixed effective **12 January 2027**; the approving owner
- * re-set it to **18 December 2026**, the launch date, so that the policies are in force when the
- * service opens rather than seven weeks later. The review date is left at D-01's **12 January
- * 2028** — moving it forward to 18 December 2027 would be a document-control decision nobody has
- * taken, and is recorded as an open item rather than silently changed.
+ * **The dates were re-set on 30 November 2026.** D-01 fixed effective **12 January 2027**; the
+ * approving owner then moved it to **18 December 2026**, the launch date. On 30 November the owner
+ * replaced both figures once more: approved **29 November 2026**, effective **30 November 2026**,
+ * review **1 May 2027**. The effective date is therefore not the launch date, and the pages are in
+ * force immediately rather than at cutover — a deliberate decision, recorded here because the
+ * previous paragraph argued the opposite and a reader deserves to know which one holds.
  *
  * The effective date is also a second guard: `isServableOn()` will not serve a page whose effective
- * date is in the future. So publishing today makes the pages approved, live rows that are still
- * **not served** until 18 December 2026 — which is what the holding page below exists for.
+ * date is in the future. With the effective date at 30 November 2026 that guard no longer withholds
+ * anything, so the holding page below is reached only by a page that is approved but not yet
+ * published, or one whose effective date is later than today. Both are still possible; neither is
+ * the state of these three pages.
  *
  * Nine bracketed values in the source document are omitted rather than carried over as
  * placeholders, per that note: "publish the page without that section rather than with an
@@ -60,9 +63,9 @@ return [
         // 27 November 2026, not the 25th: the approval covering this page is the one given for the amended
         // retention wording, not the earlier signature over the "7 years" sentence.
         'approver' => 'Gemechisa Dalu',
-        'approved_on' => '2026-11-27',
-        'effective_on' => '2026-12-18',
-        'review_on' => '2028-01-12',
+        'approved_on' => '2026-11-29',
+        'effective_on' => '2026-11-30',
+        'review_on' => '2027-05-01',
         'translation_review_status' => 'source',
         'sections' => [
             [
@@ -224,9 +227,9 @@ return [
         'title' => 'Booking and Procedure Request Policy',
         'author' => 'HR-WEB-CONTENT-R1-001 policy pack',
         'approver' => 'Gemechisa Dalu',
-        'approved_on' => '2026-11-25',
-        'effective_on' => '2026-12-18',
-        'review_on' => '2028-01-12',
+        'approved_on' => '2026-11-29',
+        'effective_on' => '2026-11-30',
+        'review_on' => '2027-05-01',
         'translation_review_status' => 'source',
         'sections' => [
             [
@@ -338,9 +341,9 @@ return [
         'title' => 'Referral Guidance',
         'author' => 'HR-WEB-CONTENT-R1-001 policy pack',
         'approver' => 'Gemechisa Dalu',
-        'approved_on' => '2026-11-25',
-        'effective_on' => '2026-12-18',
-        'review_on' => '2028-01-12',
+        'approved_on' => '2026-11-29',
+        'effective_on' => '2026-11-30',
+        'review_on' => '2027-05-01',
         'translation_review_status' => 'source',
         'sections' => [
             [

@@ -130,23 +130,27 @@ final class PolicyWordingTest extends TestCase
      */
     public function testThePolicyPagesCarryTheApprovalTheyWereGiven(): void
     {
-        // The date each page was actually approved over. The privacy notice was re-approved on 27 November
-        // 2026 for its amended retention wording; the other two have not changed since the 25th.
+        // On 30 November 2026 the owner put all three pages on one approval date, so they are no longer
+        // expected to differ. The list stays explicit so a page dropping out of this test is visible.
         $approvedOn = [
-            'policy.privacy' => '2026-11-27',
-            'policy.booking' => '2026-11-25',
-            'policy.referral' => '2026-11-25',
+            'policy.privacy' => '2026-11-29',
+            'policy.booking' => '2026-11-29',
+            'policy.referral' => '2026-11-29',
         ];
 
         foreach ($approvedOn as $key => $expected) {
             $page = $this->page($key);
 
             self::assertSame(
-                '2026-12-18',
+                '2026-11-30',
                 $page['effective_on'] ?? null,
                 $key . ' does not carry the approved effective date.',
             );
-            self::assertSame('2028-01-12', $page['review_on'] ?? null, $key . ' does not carry D-01\'s review date.');
+            self::assertSame(
+                '2027-05-01',
+                $page['review_on'] ?? null,
+                $key . ' does not carry the re-set review date.',
+            );
             self::assertSame('Gemechisa Dalu', $page['approver'] ?? null, $key . ' names the wrong approver.');
             self::assertSame($expected, $page['approved_on'] ?? null, $key . ' carries the wrong approval date.');
 

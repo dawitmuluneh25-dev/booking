@@ -34,9 +34,9 @@ final class PolicySourceTest extends TestCase
      */
     private const APPROVER = 'Gemechisa Dalu';
 
-    private const APPROVED_ON = '2026-11-25';
+    private const APPROVED_ON = '2026-11-29';
 
-    private const EFFECTIVE_ON = '2026-12-18';
+    private const EFFECTIVE_ON = '2026-11-30';
 
     /** @return list<array<string, mixed>> */
     private static function pages(): array
@@ -223,9 +223,9 @@ final class PolicySourceTest extends TestCase
     {
         $source = new ContentSource();
 
-        // The privacy notice was re-approved on 27 November 2026 for its amended retention paragraph; the
-        // booking and referral pages have not changed since the 25th and must not borrow the newer date.
-        $approvedOn = ['policy.privacy' => '2026-11-27'];
+        // On 30 November 2026 the owner put all three pages on one approval date. They are no longer
+        // allowed to drift apart, so the per-key map is empty rather than carrying a privacy exception.
+        $approvedOn = [];
 
         foreach (self::pages() as $page) {
             $draft = $source->toDraft($page, '2026-11-25 20:00:00');
@@ -240,8 +240,9 @@ final class PolicySourceTest extends TestCase
             );
             self::assertSame(self::EFFECTIVE_ON, $draft->effectiveOn, $key . ' carries the wrong effective date.');
 
-            // D-01 fixed the review date and only the effective date was re-set by the approver.
-            self::assertSame('2028-01-12', $draft->reviewOn, $key . ' does not carry D-01\'s review date.');
+            // The review date moved with the approval on 30 November 2026; D-01's 12 January 2028 is no
+            // longer the figure the pages carry.
+            self::assertSame('2027-05-01', $draft->reviewOn, $key . ' does not carry the re-set review date.');
         }
     }
 
