@@ -25,12 +25,17 @@ use App\Bootstrap\ConfigurationCheck;
 use App\Console\ChangeBookingStatusCommand;
 use App\Console\ChangeUserAccessCommand;
 use App\Console\IssueResetTokenCommand;
+use App\Console\ListAccountRequestsCommand;
 use App\Console\ListBookingsCommand;
 use App\Console\ListOutboxCommand;
 use App\Console\ListUsersCommand;
+use App\Console\PruneLogsCommand;
 use App\Console\RecordReceiptCommand;
 use App\Console\ShowBookingCommand;
 use App\Console\Command;
+use App\Console\NotificationDispatchCheckCommand;
+use App\Console\NotificationPreflightCommand;
+use App\Console\NotificationQueueHealthCommand;
 use App\Console\DemoSeedCommand;
 use App\Console\RetentionPurgeCommand;
 use App\Console\WithdrawContentCommand;
@@ -48,6 +53,7 @@ use App\Domain\Role;
 use App\Security\Auth;
 use App\Security\PasswordHasher;
 use App\Support\BackupAlert;
+use App\Support\GeneratedPassword;
 use App\Support\BackupCipher;
 
 $root = dirname(__DIR__);
@@ -122,6 +128,14 @@ $extracted = [
         $app->transaction(),
         true,
     ),
+    'logs:prune' => static fn (Application $app): Command => new PruneLogsCommand(
+        $app->logReader(),
+        $app->config()->logDirectory(),
+    ),
+    'accounts:requests' => static fn (Application $app): Command => new ListAccountRequestsCommand(
+        $app->accountRequests(),
+        $app->auditTrail(),
+    ),
     'booking:show' => static fn (Application $app): Command => new ShowBookingCommand($app->bookings()),
     'user:reset-token' => static fn (Application $app): Command => new IssueResetTokenCommand($app->auth()),
     'outbox:receipt' => static fn (Application $app): Command => new RecordReceiptCommand($app->outbox()),
@@ -145,6 +159,13 @@ $extracted = [
         $app->accountRequests(),
         $app->accountRequestAttempts(),
         $app->auditTrail(),
+    ),
+    'notify:preflight' => static fn (Application $app): Command => new NotificationPreflightCommand($app->config()),
+    'notify:queue-health' => static fn (Application $app): Command => new NotificationQueueHealthCommand(
+        $app->notificationQueue(),
+    ),
+    'notify:dispatch-check' => static fn (Application $app): Command => new NotificationDispatchCheckCommand(
+        $app->dispatchRuns(),
     ),
     'demo:seed' => static function (Application $app): Command {
         $guard = new DemoSeedGuard($app->config()->environment());
@@ -190,14 +211,8 @@ switch ($command) {
     case 'diag':
         exit(printDiagnostics($app, $options));
 
-    case 'logs:prune':
-        exit(pruneLogs($app, $options));
-
     case 'retention:plan':
         exit(retentionPlan($app));
-
-    case 'accounts:requests':
-        exit(listAccountRequests($app, $options));
 
     case 'content:sync':
         exit(syncContent($app));
@@ -210,15 +225,6 @@ switch ($command) {
 
     case 'security:credentials':
         exit(reportCredentials($app, $options));
-
-    case 'notify:queue-health':
-        exit(notificationQueueHealth($app));
-
-    case 'notify:preflight':
-        exit(notificationPreflight($app));
-
-    case 'notify:dispatch-check':
-        exit(notificationDispatchCheck($app, $options));
 
     case 'release:gates':
         exit(reportReleaseGates($app, $options));
@@ -1595,9 +1601,6 @@ function retentionPlan(Application $app): int
 }
 
 /**
- * @param array<int, string> $options Arguments after the command name.
- */
-/**
  * D-02's per-class schedule, printed beside the window that actually runs.
  *
  * The point of this report is the gap, not the table. A reader who runs `retention:plan` should see
@@ -1689,56 +1692,7 @@ function retentionScheduleReport(Application $app): void
 /**
  * @param array<int, string> $options Arguments after the command name.
  */
-function listAccountRequests(Application $app, array $options): int
-{
-    $expire = in_array('--expire', $options, true);
 
-    try {
-        if ($expire) {
-            $expired = $app->accountRequests()->expirePendingOlderThan(
-                gmdate('Y-m-d H:i:s', time() - (60 * 86400)),
-            );
-            printf("expired %d request(s) older than 60 days\n", $expired);
-
-            if ($expired > 0) {
-                $app->auditTrail()->record(new AuditEntry(
-                    action: AuditAction::AccountRequestExpired,
-                    objectType: 'account_request',
-                    objectRef: 'batch',
-                    after: ['expired' => $expired, 'after_days' => 60],
-                ));
-            }
-        }
-
-        $pending = $app->accountRequests()->pending();
-    } catch (Throwable $exception) {
-        fwrite(STDERR, 'Requests unavailable: ' . $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    if ($pending === []) {
-        echo 'No account request is waiting for a decision.' . PHP_EOL;
-
-        return 0;
-    }
-
-    printf("%d request(s) waiting:\n", count($pending));
-
-    foreach ($pending as $request) {
-        printf(
-            "  %s  %-28s %-32s %s\n",
-            $request->reference,
-            $request->fullName,
-            $request->practiceName,
-            $request->createdAtUtc . ' UTC',
-        );
-    }
-
-    echo PHP_EOL . 'Decide them at /admin/account-requests.' . PHP_EOL;
-
-    return 0;
-}
 
 /**
  * `diag` prints everything; `diag --quiet` prints only what is wrong.
@@ -1787,65 +1741,13 @@ function printDiagnostics(Application $app, array $options = []): int
 }
 
 /**
- * Removes daily log files older than the retention window.
- *
- * Nothing pruned them before, so `var/logs` grew by a file a day forever — and every file holds
- * patient references, which means the directory was a growing store of personal data with no
- * period attached to it. Thirty days is an operational window, not a retention decision: it keeps
- * enough history to diagnose a problem reported after a holiday, and the clinical retention
- * schedule is unaffected because these are diagnostics, not records.
- *
- * @param list<string> $options
+ * Twenty characters, as it always was: long enough to read off a terminal, and the alphabet omits
+ * the characters a person mistypes. The generator lives in App\Support\GeneratedPassword now,
+ * shared with CreateUserAccount, which uses a different length on purpose.
  */
-function pruneLogs(Application $app, array $options): int
-{
-    $days = 30;
-
-    foreach ($options as $option) {
-        if (preg_match('/^--days=(\d+)$/', $option, $matches) === 1) {
-            $days = max(1, (int) $matches[1]);
-        }
-    }
-
-    if (in_array('--dry-run', $options, true)) {
-        $cutoff = time() - ($days * 86400);
-        $kept = 0;
-        $removed = 0;
-
-        foreach (glob($app->config()->logDirectory() . DIRECTORY_SEPARATOR . 'app-*.log') ?: [] as $file) {
-            $modified = filemtime($file);
-
-            if ($modified !== false && $modified < $cutoff) {
-                echo 'would remove ' . $file . PHP_EOL;
-                $removed++;
-            } else {
-                $kept++;
-            }
-        }
-
-        echo $removed . ' file(s) older than ' . $days . ' days, ' . $kept . ' kept.' . PHP_EOL;
-
-        return 0;
-    }
-
-    $result = $app->logReader()->prune($days);
-
-    echo 'removed ' . $result['removed'] . ' file(s) older than ' . $days . ' days, '
-        . $result['kept'] . ' kept.' . PHP_EOL;
-
-    return 0;
-}
-
 function generatePassword(): string
 {
-    $alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    $password = '';
-
-    for ($i = 0; $i < 20; $i++) {
-        $password .= $alphabet[random_int(0, strlen($alphabet) - 1)];
-    }
-
-    return $password;
+    return GeneratedPassword::make(20);
 }
 
 /**
@@ -1856,46 +1758,7 @@ function generatePassword(): string
  * missing signature — but it answers the same kind of question, so it uses the same rule the transport
  * factory uses to decide whether to refuse.
  */
-function notificationPreflight(Application $app): int
-{
-    $config = $app->config();
-    $driver = $config->notificationDriver();
-    $production = $config->isProduction();
 
-    // The same object the transport factory asks, so the command cannot report a
-    // rule the factory does not apply.
-    $readiness = \App\Notifications\NotificationSettings::fromConfig($config)->readiness();
-
-    printf("environment : %s\n", $production ? 'production' : 'not production');
-    printf("driver      : %s\n", $driver);
-    printf("approved    : %s\n", $config->mailActivationApproved() ? 'yes' : 'no');
-
-    // Print the fields the chosen driver actually reads. Showing a Brevo key on
-    // an http deployment invites an operator to paste one and conclude the path
-    // is configured, and the reverse wastes a check on four empty variables.
-    if ($driver === 'http') {
-        printf("bridge url  : %s\n", $config->notificationUrl() === '' ? '(unset)' : $config->notificationUrl());
-        printf("bridge token: %s\n", $config->notificationToken() === '' ? '(unset)' : 'set (value not shown)');
-        printf("timeout     : %ds\n", $config->notificationTimeout());
-    } elseif ($driver === 'brevo') {
-        printf("sender      : %s\n", $config->brevoSender() === '' ? '(unset)' : $config->brevoSender());
-        printf("api key     : %s\n", $config->brevoApiKey() === '' ? '(unset)' : 'set (value not shown)');
-    }
-
-    echo PHP_EOL;
-
-    if ($readiness['ok']) {
-        echo 'READY: messages will be handed to the driver.' . PHP_EOL;
-    } else {
-        echo 'NOT READY: ' . $readiness['reason'] . PHP_EOL;
-    }
-
-    foreach ($readiness['warnings'] as $warning) {
-        echo 'warning: ' . $warning . PHP_EOL;
-    }
-
-    return $readiness['ok'] ? 0 : 1;
-}
 
 /**
  * Report whether the dispatcher has run at all, and recently.
@@ -1907,73 +1770,7 @@ function notificationPreflight(Application $app): int
  *
  * @param array<int, string> $options Arguments after the command name.
  */
-function notificationDispatchCheck(Application $app, array $options): int
-{
-    $interval = \App\Notifications\DispatchLiveness::DEFAULT_INTERVAL_MINUTES;
 
-    foreach ($options as $option) {
-        if (str_starts_with($option, '--interval=')) {
-            $interval = max(1, min((int) substr($option, 11), 1440));
-        }
-    }
-
-    try {
-        $lastRun = $app->dispatchRuns()->lastRun();
-    } catch (Throwable $exception) {
-        printf("UNKNOWN: the dispatch ledger could not be read: %s\n", $exception->getMessage());
-
-        return 1;
-    }
-
-    $liveness = \App\Notifications\DispatchLiveness::assess(
-        $lastRun?->finishedAtUtc,
-        gmdate('Y-m-d H:i:s'),
-        $interval,
-    );
-
-    printf("schedule    : every %d minutes (two missed intervals is late)\n", $interval);
-    printf(
-        "last run    : %s\n",
-        $lastRun === null
-            ? '(never)'
-            : sprintf('%s on %s', $lastRun->finishedAtUtc, $lastRun->host),
-    );
-    $counts = $lastRun === null
-        ? ['claimed' => 0, 'sent' => 0, 'retrying' => 0, 'dead' => 0]
-        : [
-            'claimed' => $lastRun->claimed,
-            'sent' => $lastRun->sent,
-            'retrying' => $lastRun->retrying,
-            'dead' => $lastRun->dead,
-        ];
-
-    printf(
-        "that run    : %d claimed, %d sent, %d retrying, %d dead\n",
-        $counts['claimed'],
-        $counts['sent'],
-        $counts['retrying'],
-        $counts['dead'],
-    );
-    printf(
-        "age         : %s\n",
-        $liveness['age_minutes'] === null ? '(no run to measure)' : sprintf('%.1f minutes', $liveness['age_minutes']),
-    );
-    echo PHP_EOL;
-
-    if ($liveness['state'] === \App\Notifications\DispatchLiveness::OK) {
-        echo 'OK: the dispatcher is running.' . PHP_EOL;
-
-        return 0;
-    }
-
-    printf("%s:\n", strtoupper($liveness['state']));
-
-    foreach ($liveness['reasons'] as $reason) {
-        echo '  ' . $reason . PHP_EOL;
-    }
-
-    return 1;
-}
 
 /**
  * Report whether the outbox is being drained (D-09's other half).
@@ -1981,34 +1778,3 @@ function notificationDispatchCheck(Application $app, array $options): int
  * Exit 1 when it is not. A pending row is not a problem; a pending row that is a day old is a schedule
  * nobody is running, and the difference is invisible from every other screen in the application.
  */
-function notificationQueueHealth(Application $app): int
-{
-    $snapshot = $app->notificationQueue()->snapshot();
-
-    $health = \App\Notifications\QueueHealth::assess(
-        $snapshot['pending'],
-        $snapshot['oldestPending'],
-        $snapshot['failed'],
-        $snapshot['lastSent'],
-        gmdate('Y-m-d H:i:s'),
-    );
-
-    printf("pending     : %d\n", (int) $health['pending']);
-    printf("oldest      : %s\n", $health['oldest_hours'] === null
-        ? '(nothing queued)'
-        : sprintf('%.1f hours', $health['oldest_hours']));
-    printf("failed      : %d\n", $health['failed']);
-    printf("last sent   : %s\n", $health['last_sent'] ?? '(never)');
-    printf("state       : %s\n", strtoupper($health['state']));
-    echo PHP_EOL;
-
-    foreach ($health['reasons'] as $reason) {
-        echo '  - ' . $reason . PHP_EOL;
-    }
-
-    if ($health['state'] === \App\Notifications\QueueHealth::OK) {
-        echo 'The queue has drained before and nothing is waiting longer than 24 hours.' . PHP_EOL;
-    }
-
-    return $health['state'] === \App\Notifications\QueueHealth::OK ? 0 : 1;
-}
