@@ -22,12 +22,14 @@ declare(strict_types=1);
 use App\Bootstrap\Application;
 use App\Bootstrap\Config;
 use App\Bootstrap\ConfigurationCheck;
-use App\Console\Arguments;
 use App\Console\ChangeBookingStatusCommand;
 use App\Console\ChangeUserAccessCommand;
+use App\Console\IssueResetTokenCommand;
 use App\Console\ListBookingsCommand;
 use App\Console\ListOutboxCommand;
 use App\Console\ListUsersCommand;
+use App\Console\RecordReceiptCommand;
+use App\Console\ShowBookingCommand;
 use App\Console\Command;
 use App\Console\DemoSeedCommand;
 use App\Console\RetentionPurgeCommand;
@@ -120,6 +122,9 @@ $extracted = [
         $app->transaction(),
         true,
     ),
+    'booking:show' => static fn (Application $app): Command => new ShowBookingCommand($app->bookings()),
+    'user:reset-token' => static fn (Application $app): Command => new IssueResetTokenCommand($app->auth()),
+    'outbox:receipt' => static fn (Application $app): Command => new RecordReceiptCommand($app->outbox()),
     'bookings:list' => static fn (Application $app): Command => new ListBookingsCommand($app->bookings()),
     'user:list' => static fn (Application $app): Command => new ListUsersCommand($app->users()),
     'outbox:list' => static fn (Application $app): Command => new ListOutboxCommand($app->outbox()),
@@ -164,20 +169,11 @@ switch ($command) {
     case 'migrate:status':
         exit(migrationStatus($app));
 
-    case 'booking:show':
-        exit(showBooking($app, $options));
-
     case 'user:create':
         exit(createUser($app, $options));
 
-    case 'user:reset-token':
-        exit(issueResetToken($app, $options));
-
     case 'outbox:dispatch':
         exit(dispatchOutbox($app, $options));
-
-    case 'outbox:receipt':
-        exit(recordReceipt($app, $options));
 
     case 'db:backup':
         exit(createBackup($app, $options));
@@ -1070,114 +1066,6 @@ function migrationStatus(Application $app): int
 /**
  * @param array<int, string> $options Arguments after the command name.
  */
-function showBooking(Application $app, array $options): int
-{
-    $reference = firstArgument($options);
-    if ($reference === '') {
-        fwrite(STDERR, "Usage: booking:show <reference>\n");
-
-        return 1;
-    }
-
-    try {
-        $booking = $app->bookings()->find($reference);
-    } catch (Throwable $exception) {
-        fwrite(STDERR, 'Cannot read booking: ' . $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    if ($booking === null) {
-        fwrite(STDERR, "No booking with reference {$reference}.\n");
-
-        return 1;
-    }
-
-    printf("reference : %s\n", $booking->reference);
-    printf("status    : %s\n", $booking->status->value);
-    printf("when (UTC): %s\n", $booking->scheduledAtUtc);
-    printf("service   : %s\n", $booking->service);
-    printf("name      : %s\n", $booking->patientName);
-    printf("phone     : %s\n", $booking->patientPhone);
-
-    return 0;
-}
-
-/**
- * @param array<int, string> $options Arguments after the command name.
- */
-function firstArgument(array $options): string
-{
-    // The rule lives in App\Console\Arguments now, because the extracted commands need it too and
-    // two copies would eventually disagree about whether `--actor=x` is the reference.
-    return Arguments::first($options);
-}
-
-/**
- * Record a provider's delivery report against the message it concerns.
- *
- * There is no inbound callback endpoint in this release, so the report is entered
- * here: by an operator reading the provider's log, or by whatever job is written
- * when the provider's webhook is configured. What matters is that the row can now
- * hold the fact, and that acceptance (`sent_at`) stays distinguishable from it.
- */
-/**
- * @param array<int, string> $options Arguments after the command name.
- */
-function recordReceipt(Application $app, array $options): int
-{
-    $positional = array_values(array_filter(
-        $options,
-        static fn (string $option): bool => !str_starts_with($option, '--'),
-    ));
-
-    $providerMessageId = trim($positional[0] ?? '');
-
-    if ($providerMessageId === '') {
-        fwrite(STDERR, "Usage: outbox:receipt <provider-message-id> [--at=\"YYYY-MM-DD HH:MM:SS\"]\n");
-
-        return 1;
-    }
-
-    $at = gmdate('Y-m-d H:i:s');
-    foreach ($options as $option) {
-        if (str_starts_with($option, '--at=')) {
-            $at = trim(substr($option, 5), " \"'");
-        }
-    }
-
-    if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $at) !== 1) {
-        fwrite(STDERR, "The --at value must be a UTC timestamp like \"2026-11-13 09:00:00\".\n");
-
-        return 1;
-    }
-
-    try {
-        $recorded = $app->outbox()->markDelivered($providerMessageId, $at);
-    } catch (Throwable $exception) {
-        fwrite(STDERR, 'Cannot record the receipt: ' . $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    if (!$recorded) {
-        fwrite(STDERR, sprintf(
-            "No sent message carries the provider id %s. A receipt is only recorded for a message "
-                . "this system handed over; check the id against the provider's log.\n",
-            $providerMessageId,
-        ));
-
-        return 1;
-    }
-
-    echo "Delivery recorded against {$providerMessageId} at {$at} (UTC).\n";
-
-    return 0;
-}
-
-/**
- * @param array<int, string> $options Arguments after the command name.
- */
 function dispatchOutbox(Application $app, array $options): int
 {
     $limit = 20;
@@ -1309,34 +1197,6 @@ function createUser(Application $app, array $options): int
         echo "password: {$password}\n";
         echo "This is shown once; store it in the password manager now.\n";
     }
-
-    return 0;
-}
-
-/**
- * @param array<int, string> $options Arguments after the command name.
- */
-function issueResetToken(Application $app, array $options): int
-{
-    $email = firstArgument($options);
-    if ($email === '') {
-        fwrite(STDERR, "Usage: user:reset-token <email>\n");
-
-        return 1;
-    }
-
-    $link = $app->auth()->issueResetToken($email);
-    if ($link === null) {
-        fwrite(STDERR, "No active user with that email.\n");
-
-        return 1;
-    }
-
-    // The break-glass path. A person who can run this already has the database;
-    // printing the link to a terminal they control adds no exposure that their
-    // access did not already carry, and it works when mail does not.
-    echo "One-time reset link, valid for 60 minutes (expires {$link->expiresAtUtc} UTC):\n";
-    echo "/password/reset/{$link->token}\n";
 
     return 0;
 }
