@@ -32,7 +32,9 @@ use App\Console\ListUsersCommand;
 use App\Console\PruneLogsCommand;
 use App\Console\RecordReceiptCommand;
 use App\Console\ShowBookingCommand;
+use App\Console\BackupKeyCheckCommand;
 use App\Console\Command;
+use App\Console\SeedEscalationRegisterCommand;
 use App\Console\NotificationDispatchCheckCommand;
 use App\Console\NotificationPreflightCommand;
 use App\Console\NotificationQueueHealthCommand;
@@ -42,8 +44,6 @@ use App\Console\WithdrawContentCommand;
 use App\Database\DemoSeedGuard;
 use App\Database\DemoSeeder;
 use App\Database\Migrator;
-use App\Domain\AuditAction;
-use App\Domain\AuditEntry;
 use App\Domain\ContentSource;
 use App\Domain\SeedEscalationRegister;
 use App\Domain\ValidationException;
@@ -54,6 +54,7 @@ use App\Security\Auth;
 use App\Security\PasswordHasher;
 use App\Support\BackupAlert;
 use App\Support\GeneratedPassword;
+use App\Support\KeyCustody;
 use App\Support\BackupCipher;
 
 $root = dirname(__DIR__);
@@ -167,6 +168,22 @@ $extracted = [
     'notify:dispatch-check' => static fn (Application $app): Command => new NotificationDispatchCheckCommand(
         $app->dispatchRuns(),
     ),
+    'escalation:seed-register' => static fn (Application $app): Command => new SeedEscalationRegisterCommand(
+        new SeedEscalationRegister($app->escalationRoutes()),
+    ),
+    'backup:key-check' => static function (Application $app): Command {
+        // KeyCustody is assembled here, at the composition root, with the same Config the
+        // application booted with. The command used to build its own from dirname(__DIR__).
+        $config = $app->config();
+
+        return new BackupKeyCheckCommand(new KeyCustody(
+            $config->publicRoot(),
+            $config->backupDirectory(),
+            is_file($config->envFile()) ? $config->envFile() : null,
+            $config->backupRecoveryKeyFile(),
+            $config->backupEncryptionKey() !== null,
+        ));
+    },
     'demo:seed' => static function (Application $app): Command {
         $guard = new DemoSeedGuard($app->config()->environment());
 
@@ -216,12 +233,6 @@ switch ($command) {
 
     case 'content:sync':
         exit(syncContent($app));
-
-    case 'escalation:seed-register':
-        exit(seedEscalationRegister($app));
-
-    case 'backup:key-check':
-        exit(checkBackupKey($app));
 
     case 'security:credentials':
         exit(reportCredentials($app, $options));
@@ -450,28 +461,7 @@ function syncContent(Application $app): int
  * It prints what it found rather than what it did, because the interesting case is running it twice:
  * the second run must report five existing and create nothing.
  */
-function seedEscalationRegister(Application $app): int
-{
-    $seeder = new SeedEscalationRegister($app->escalationRoutes());
-    $result = $seeder->execute();
 
-    foreach ($result['created'] as $kind) {
-        printf("%-18s %-24s created, inactive, no contact\n", $kind->routeKey(), $kind->receivingRole());
-    }
-
-    foreach ($result['existing'] as $kind) {
-        printf("%-18s %-24s already present, left as it is\n", $kind->routeKey(), $kind->receivingRole());
-    }
-
-    printf(
-        "\n%d created, %d already present. Urgent escalation stays disabled until the primary,\n"
-        . "secondary and receiving-team routes are recorded and verified.\n",
-        count($result['created']),
-        count($result['existing']),
-    );
-
-    return 0;
-}
 
 /**
  * Report whether the backup key is held the way D-08 requires (custody, not cryptography).
@@ -480,31 +470,7 @@ function seedEscalationRegister(Application $app): int
  * findings are warnings — a missing recovery copy is a warning because it cannot be created from this
  * host, and pretending otherwise would make the command always fail and therefore never be read.
  */
-function checkBackupKey(Application $app): int
-{
-    $config = new \App\Bootstrap\Config(dirname(__DIR__));
-    $custody = new \App\Support\KeyCustody(
-        $config->publicRoot(),
-        $config->backupDirectory(),
-        is_file($config->envFile()) ? $config->envFile() : null,
-        $config->backupRecoveryKeyFile(),
-        $config->backupEncryptionKey() !== null,
-    );
 
-    foreach ($custody->checks() as $check) {
-        printf("[%-4s] %-26s %s\n", strtoupper($check['state']), $check['check'], $check['detail']);
-    }
-
-    if ($custody->hasFailure()) {
-        echo PHP_EOL . 'At least one D-08 custody control fails; see docs/operations/backup-key-custody.md.' . PHP_EOL;
-
-        return 1;
-    }
-
-    echo PHP_EOL . 'No D-08 custody control fails. Warnings still need a person: see the custody record.' . PHP_EOL;
-
-    return 0;
-}
 
 /**
  * Print the D-10 credential register: who owns each secret, when it was last rotated, and what is due.
@@ -1749,32 +1715,3 @@ function generatePassword(): string
 {
     return GeneratedPassword::make(20);
 }
-
-/**
- * Report whether the configured notification path can deliver (D-09).
- *
- * Exit 1 when it cannot. This is deliberately not one of section 3.2's seven gates — those are about
- * publication and activation, and a misconfigured mail driver is a deployment error rather than a
- * missing signature — but it answers the same kind of question, so it uses the same rule the transport
- * factory uses to decide whether to refuse.
- */
-
-
-/**
- * Report whether the dispatcher has run at all, and recently.
- *
- * `notify:queue-health` reads the queue and can only report a missing schedule
- * once something is queueing in it. This reads the record the dispatcher writes
- * about itself, so an empty queue on a host with no cron entry is reported as a
- * missing schedule rather than as a quiet one.
- *
- * @param array<int, string> $options Arguments after the command name.
- */
-
-
-/**
- * Report whether the outbox is being drained (D-09's other half).
- *
- * Exit 1 when it is not. A pending row is not a problem; a pending row that is a day old is a schedule
- * nobody is running, and the difference is invisible from every other screen in the application.
- */
