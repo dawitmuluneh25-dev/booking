@@ -20,15 +20,18 @@
  * **The dates were re-set on 30 November 2026.** D-01 fixed effective **12 January 2027**; the
  * approving owner then moved it to **18 December 2026**, the launch date. On 30 November the owner
  * replaced both figures once more: approved **29 November 2026**, effective **30 November 2026**,
- * review **1 May 2027**. The effective date is therefore not the launch date, and the pages are in
- * force immediately rather than at cutover — a deliberate decision, recorded here because the
- * previous paragraph argued the opposite and a reader deserves to know which one holds.
+ * review **1 May 2027**. The effective date is therefore not the launch date — a deliberate
+ * decision, recorded here because the previous paragraph argued the opposite and a reader deserves
+ * to know which one holds.
  *
  * The effective date is also a second guard: `isServableOn()` will not serve a page whose effective
- * date is in the future. With the effective date at 30 November 2026 that guard no longer withholds
- * anything, so the holding page below is reached only by a page that is approved but not yet
- * published, or one whose effective date is later than today. Both are still possible; neither is
- * the state of these three pages.
+ * date is in the future, and `PolicyController` reads that date with `gmdate`, so a page becomes
+ * servable at 00:00 UTC on its effective date — 03:00 local in Addis Ababa — not at the local start
+ * of that day. Written while UTC still read 29 November, these three pages were therefore still
+ * behind the holding page despite an effective date of "today". The guard now withholds nothing, so
+ * the holding page below is reached only by a page that is approved but not yet published, or one
+ * whose effective date is later than today. Both are still possible; neither is the state of these
+ * three pages.
  *
  * Nine bracketed values in the source document are omitted rather than carried over as
  * placeholders, per that note: "publish the page without that section rather than with an
