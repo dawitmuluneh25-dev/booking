@@ -22,7 +22,12 @@ declare(strict_types=1);
 use App\Bootstrap\Application;
 use App\Bootstrap\Config;
 use App\Bootstrap\ConfigurationCheck;
+use App\Console\Arguments;
+use App\Console\ChangeBookingStatusCommand;
 use App\Console\ChangeUserAccessCommand;
+use App\Console\ListBookingsCommand;
+use App\Console\ListOutboxCommand;
+use App\Console\ListUsersCommand;
 use App\Console\Command;
 use App\Console\DemoSeedCommand;
 use App\Console\RetentionPurgeCommand;
@@ -115,6 +120,21 @@ $extracted = [
         $app->transaction(),
         true,
     ),
+    'bookings:list' => static fn (Application $app): Command => new ListBookingsCommand($app->bookings()),
+    'user:list' => static fn (Application $app): Command => new ListUsersCommand($app->users()),
+    'outbox:list' => static fn (Application $app): Command => new ListOutboxCommand($app->outbox()),
+    'booking:confirm' => static fn (Application $app): Command => new ChangeBookingStatusCommand(
+        $app->bookings(),
+        'confirm',
+    ),
+    'booking:cancel' => static fn (Application $app): Command => new ChangeBookingStatusCommand(
+        $app->bookings(),
+        'cancel',
+    ),
+    'booking:complete' => static fn (Application $app): Command => new ChangeBookingStatusCommand(
+        $app->bookings(),
+        'complete',
+    ),
     'retention:purge' => static fn (Application $app): Command => new RetentionPurgeCommand(
         $app,
         $app->accountRequests(),
@@ -144,32 +164,14 @@ switch ($command) {
     case 'migrate:status':
         exit(migrationStatus($app));
 
-    case 'bookings:list':
-        exit(listBookings($app));
-
     case 'booking:show':
         exit(showBooking($app, $options));
-
-    case 'booking:confirm':
-        exit(changeStatus($app, 'confirm', $options));
-
-    case 'booking:cancel':
-        exit(changeStatus($app, 'cancel', $options));
-
-    case 'booking:complete':
-        exit(changeStatus($app, 'complete', $options));
 
     case 'user:create':
         exit(createUser($app, $options));
 
-    case 'user:list':
-        exit(listUsers($app));
-
     case 'user:reset-token':
         exit(issueResetToken($app, $options));
-
-    case 'outbox:list':
-        exit(listOutbox($app));
 
     case 'outbox:dispatch':
         exit(dispatchOutbox($app, $options));
@@ -1104,105 +1106,11 @@ function showBooking(Application $app, array $options): int
 /**
  * @param array<int, string> $options Arguments after the command name.
  */
-function changeStatus(Application $app, string $action, array $options): int
-{
-    $reference = firstArgument($options);
-    $actor = 'cli';
-    $reason = null;
-
-    foreach ($options as $option) {
-        if (str_starts_with($option, '--actor=')) {
-            $actor = substr($option, 8);
-        }
-        if (str_starts_with($option, '--reason=')) {
-            $reason = substr($option, 9);
-        }
-    }
-
-    if ($reference === '') {
-        fwrite(STDERR, "Usage: booking:{$action} <reference>\n");
-
-        return 1;
-    }
-
-    try {
-        $service = $app->bookings();
-        $booking = match ($action) {
-            'confirm' => $service->confirm($reference, $actor),
-            'cancel' => $service->cancel($reference, $actor, $reason),
-            'complete' => $service->complete($reference, $actor),
-        };
-    } catch (Throwable $exception) {
-        fwrite(STDERR, $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    printf("%s  →  %s\n", $booking->reference, $booking->status->value);
-
-    if ($action === 'cancel') {
-        echo "slot released\n";
-    }
-
-    return 0;
-}
-
-/**
- * @param array<int, string> $options Arguments after the command name.
- */
 function firstArgument(array $options): string
 {
-    foreach ($options as $option) {
-        if (!str_starts_with($option, '--')) {
-            return trim($option);
-        }
-    }
-
-    return '';
-}
-
-function listOutbox(Application $app): int
-{
-    try {
-        $messages = $app->outbox()->recent(20);
-    } catch (Throwable $exception) {
-        fwrite(STDERR, 'Cannot read the outbox: ' . $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    if ($messages === []) {
-        echo "Outbox is empty.\n";
-
-        return 0;
-    }
-
-    printf(
-        "%-4s %-22s %-8s %-9s %-8s %-19s %s\n",
-        'ID',
-        'TEMPLATE',
-        'CHANNEL',
-        'STATUS',
-        'ATTEMPTS',
-        'DELIVERED',
-        'RECIPIENT',
-    );
-    foreach ($messages as $message) {
-        printf(
-            "%-4d %-22s %-8s %-9s %-8d %-19s %s\n",
-            $message->id,
-            $message->template->value,
-            $message->channel->value,
-            $message->status->value,
-            $message->attempts,
-            // "unknown" rather than blank: no receipt is a fact, and a blank cell
-            // reads as a column that failed to print.
-            $message->deliveredAt ?? 'unknown',
-            '***' . substr($message->recipient, -3),
-        );
-    }
-
-    return 0;
+    // The rule lives in App\Console\Arguments now, because the extracted commands need it too and
+    // two copies would eventually disagree about whether `--actor=x` is the reference.
+    return Arguments::first($options);
 }
 
 /**
@@ -1400,37 +1308,6 @@ function createUser(Application $app, array $options): int
     if ($generated) {
         echo "password: {$password}\n";
         echo "This is shown once; store it in the password manager now.\n";
-    }
-
-    return 0;
-}
-
-function listUsers(Application $app): int
-{
-    try {
-        $users = $app->users()->all();
-    } catch (Throwable $exception) {
-        fwrite(STDERR, 'Cannot read users: ' . $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    if ($users === []) {
-        echo "No users yet. Create one with: php bin/console user:create <email> <name> admin\n";
-
-        return 0;
-    }
-
-    printf("%-4s %-32s %-8s %-7s %s\n", 'ID', 'EMAIL', 'ROLE', 'STATE', 'LAST LOGIN');
-    foreach ($users as $user) {
-        printf(
-            "%-4d %-32s %-8s %-7s %s\n",
-            $user->id,
-            $user->email,
-            $user->role->value,
-            $user->active ? 'active' : 'disabled',
-            $user->lastLoginAt ?? 'never',
-        );
     }
 
     return 0;
@@ -2109,35 +1986,6 @@ function generatePassword(): string
     }
 
     return $password;
-}
-
-function listBookings(Application $app): int
-{
-    try {
-        $bookings = $app->bookings()->upcoming(20);
-    } catch (Throwable $exception) {
-        fwrite(STDERR, 'Cannot read bookings: ' . $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    if ($bookings === []) {
-        echo "No upcoming bookings.\n";
-
-        return 0;
-    }
-
-    foreach ($bookings as $booking) {
-        printf(
-            "%s  %s  %-12s %s\n",
-            $booking->reference,
-            $booking->scheduledAtUtc,
-            $booking->service,
-            $booking->patientName,
-        );
-    }
-
-    return 0;
 }
 
 /**
