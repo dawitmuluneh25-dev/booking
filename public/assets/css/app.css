@@ -13,6 +13,9 @@
     --danger-bg: #fdecea;
     --danger-border: #e6b4ae;
     --danger-text: #8a2a20;
+    --warning-bg: #fdf3e0;
+    --warning-border: #e2c07a;
+    --warning-text: #8a5a00;
     --success-bg: #e8f3ec;
     --success-border: #b3d3c0;
     --success-text: #22573a;
@@ -36,6 +39,9 @@
         --danger-bg: #2b1a18;
         --danger-border: #5c322c;
         --danger-text: #f0b6ae;
+        --warning-bg: #2d2415;
+        --warning-border: #5e4a28;
+        --warning-text: #f0d5a3;
         --success-bg: #16261d;
         --success-border: #2f4c3a;
         --success-text: #a9d8bd;
@@ -451,10 +457,10 @@ a:focus-visible {
 /* A standing condition the reader must know before acting, such as "no
    acknowledgement has been recorded". Distinct from an error: nothing failed. */
 .alert-warning {
-    background: var(--surface-alt);
-    border-color: var(--accent);
+    background: var(--warning-bg);
+    border-color: var(--warning-border);
     border-left-width: 4px;
-    color: var(--text);
+    color: var(--warning-text);
 }
 
 /* Tables */
@@ -530,21 +536,21 @@ tbody tr:last-child th { border-bottom: 0; }
 }
 
 .state-ok {
-    color: #1b5e3f;
-    border-color: #9fd3b6;
-    background: #e8f5ee;
+    color: var(--success-text);
+    border-color: var(--success-border);
+    background: var(--success-bg);
 }
 
 .state-warn {
-    color: #8a5a00;
-    border-color: #e2c07a;
-    background: #fdf3e0;
+    color: var(--warning-text);
+    border-color: var(--warning-border);
+    background: var(--warning-bg);
 }
 
 .state-fail {
-    color: #8c1d18;
-    border-color: #e3a39f;
-    background: #fbe9e7;
+    color: var(--danger-text);
+    border-color: var(--danger-border);
+    background: var(--danger-bg);
 }
 
 .badge-requested {
@@ -689,6 +695,10 @@ tr.is-superseded td {
 }
 
 .button-small {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2rem;
     padding: 0.3rem 0.65rem;
     font-size: 0.85rem;
     font-weight: 500;
@@ -870,4 +880,94 @@ tr.is-superseded td {
 .slot:has(input:checked) {
     border-color: var(--accent, #2f6f4f);
     box-shadow: 0 0 0 2px rgba(47, 111, 79, 0.22);
+}
+
+/* Print styles for clinical charts, referral summaries, and appointment slips */
+@media print {
+    :root {
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --surface-alt: #ffffff;
+        --text: #000000;
+        --text-muted: #333333;
+        --border: #cccccc;
+    }
+
+    body {
+        background: #ffffff !important;
+        color: #000000 !important;
+        font-size: 11pt;
+        line-height: 1.4;
+    }
+
+    .site-header,
+    .site-footer,
+    .nav-toggle,
+    .skip-link,
+    .actions,
+    .row-actions,
+    .toolbar,
+    .day-form,
+    .day-nav,
+    .net-status {
+        display: none !important;
+    }
+
+    .shell {
+        max-width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+    }
+
+    main {
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+    }
+
+    .panel,
+    .card,
+    .auth-card {
+        box-shadow: none !important;
+        border: 1px solid #ccc !important;
+        background: #fff !important;
+        color: #000 !important;
+        break-inside: avoid;
+        page-break-inside: avoid;
+        margin-bottom: 1rem !important;
+        padding: 0.8rem !important;
+    }
+
+    table {
+        min-width: 100% !important;
+        border-collapse: collapse !important;
+        font-size: 10pt !important;
+    }
+
+    th, td {
+        border-bottom: 1px solid #ccc !important;
+        padding: 0.4rem 0.3rem !important;
+        color: #000 !important;
+    }
+
+    th {
+        color: #333 !important;
+    }
+
+    a {
+        color: #000 !important;
+        text-decoration: none !important;
+    }
+
+    .badge,
+    .state {
+        border: 1px solid #999 !important;
+        background: #f0f0f0 !important;
+        color: #000 !important;
+    }
+
+    .alert {
+        border: 1px solid #999 !important;
+        background: #f9f9f9 !important;
+        color: #000 !important;
+    }
 }
