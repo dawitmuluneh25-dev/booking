@@ -365,6 +365,27 @@ a:hover { color: var(--accent-hover); }
     font-size: 0.95rem;
 }
 
+/* A form that is already leaving. The dimming is scoped to the busy window on
+   purpose: an ordinary `:disabled` button means "you are not allowed to do this",
+   and a submit in flight means the opposite — it is allowed and already happening.
+   Styling both the same way would teach the reader to distrust the difference. */
+form[aria-busy="true"] {
+    cursor: progress;
+}
+
+form[aria-busy="true"] button[type="submit"],
+form[aria-busy="true"] button:not([type]),
+form[aria-busy="true"] input[type="submit"] {
+    opacity: 0.7;
+    cursor: progress;
+}
+
+/* The offline refusal is transient by nature; on paper it would read as a
+   standing condition of the record, which it is not. */
+#offline-submit-notice {
+    margin-bottom: 1rem;
+}
+
 /* Forms */
 .field { margin-bottom: 1.15rem; }
 
@@ -909,7 +930,8 @@ tr.is-superseded td {
     .toolbar,
     .day-form,
     .day-nav,
-    .net-status {
+    .net-status,
+    #offline-submit-notice {
         display: none !important;
     }
 

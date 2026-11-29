@@ -71,6 +71,38 @@ DirectoryIndex index.php
 
 AddType application/manifest+json .webmanifest
 
+# Freshness for static files.
+#
+# Left alone, Apache sends Last-Modified and no Cache-Control, which leaves a browser
+# free to apply heuristic freshness — conventionally a tenth of the file's age. A
+# stylesheet unchanged for three weeks can then be answered from disk for two days,
+# which is how a corrected layout reaches production and is not seen by the person
+# who reported it. The service worker makes that worse rather than better: it is
+# network-first for `/assets/`, but `fetch()` sits on top of the HTTP cache, so a
+# "fresh" fetch can be satisfied without a request leaving the device.
+#
+# These URLs carry no content hash, so the window is deliberately short. A fix that
+# waits five minutes is recoverable; a long max-age is not, short of asking every
+# user to clear their cache. Nothing here is scoped to `.php`: a `Header set` on PHP
+# responses would overwrite the `no-store` the document download sets for itself.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(css|png|svg)$">
+        Header set Cache-Control "public, max-age=300, must-revalidate"
+    </FilesMatch>
+
+    <FilesMatch "^app\.js$">
+        Header set Cache-Control "public, max-age=300, must-revalidate"
+    </FilesMatch>
+
+    # These two decide what every later request does. A cached service worker keeps
+    # its old precache list and old fetch handler until it is replaced, so a max-age
+    # here delays every future release on that device; a cached manifest pins the
+    # icons and the start_url. Revalidate both on every request.
+    <FilesMatch "^(sw\.js|manifest\.webmanifest)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>
+
 # `always`, not a bare `set`. `Header set` applies to the 2xx/3xx table only, so a 404, a 500 or a
 # PHP fatal is served without the headers — which is exactly when a browser is most likely to be
 # asked to render attacker-influenced content, and exactly when HSTS matters least but the other
