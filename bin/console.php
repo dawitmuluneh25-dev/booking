@@ -34,6 +34,7 @@ use App\Console\RecordReceiptCommand;
 use App\Console\ShowBookingCommand;
 use App\Console\BackupKeyCheckCommand;
 use App\Console\Command;
+use App\Console\CreateUserCommand;
 use App\Console\SeedEscalationRegisterCommand;
 use App\Console\NotificationDispatchCheckCommand;
 use App\Console\NotificationPreflightCommand;
@@ -49,11 +50,8 @@ use App\Domain\SeedEscalationRegister;
 use App\Domain\ValidationException;
 use App\Domain\RetentionPolicy;
 use App\Domain\RetentionService;
-use App\Domain\Role;
-use App\Security\Auth;
 use App\Security\PasswordHasher;
 use App\Support\BackupAlert;
-use App\Support\GeneratedPassword;
 use App\Support\KeyCustody;
 use App\Support\BackupCipher;
 
@@ -184,6 +182,10 @@ $extracted = [
             $config->backupEncryptionKey() !== null,
         ));
     },
+    'user:create' => static fn (Application $app): Command => new CreateUserCommand(
+        $app->users(),
+        new PasswordHasher(),
+    ),
     'demo:seed' => static function (Application $app): Command {
         $guard = new DemoSeedGuard($app->config()->environment());
 
@@ -206,9 +208,6 @@ switch ($command) {
 
     case 'migrate:status':
         exit(migrationStatus($app));
-
-    case 'user:create':
-        exit(createUser($app, $options));
 
     case 'outbox:dispatch':
         exit(dispatchOutbox($app, $options));
@@ -1093,85 +1092,6 @@ function dispatchOutbox(Application $app, array $options): int
     return $result['dead'] > 0 ? 1 : 0;
 }
 
-/**
- * @param array<int, string> $options Arguments after the command name.
- */
-function createUser(Application $app, array $options): int
-{
-    $positional = array_values(array_filter(
-        $options,
-        static fn (string $option): bool => !str_starts_with($option, '--'),
-    ));
-
-    if (count($positional) < 3) {
-        fwrite(STDERR, "Usage: user:create <email> <name> <admin|staff> [--password=…]\n");
-
-        return 1;
-    }
-
-    $email = Auth::normalizeEmail($positional[0]);
-    $name = trim($positional[1]);
-    $role = Role::tryFrom($positional[2]);
-
-    if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-        fwrite(STDERR, "That email address is not valid.\n");
-
-        return 1;
-    }
-
-    if ($name === '') {
-        fwrite(STDERR, "A name is required.\n");
-
-        return 1;
-    }
-
-    if ($role === null) {
-        fwrite(STDERR, "Role must be admin or staff.\n");
-
-        return 1;
-    }
-
-    $password = null;
-    foreach ($options as $option) {
-        if (str_starts_with($option, '--password=')) {
-            $password = substr($option, 11);
-        }
-    }
-
-    $generated = $password === null;
-    $password ??= generatePassword();
-
-    $hasher = new PasswordHasher();
-    $errors = $hasher->policyErrors($password);
-    if ($errors !== []) {
-        fwrite(STDERR, implode(' ', $errors) . PHP_EOL);
-
-        return 1;
-    }
-
-    try {
-        $id = $app->users()->create($email, $name, $role, $hasher->hash($password));
-    } catch (\PDOException $exception) {
-        if (($exception->errorInfo[1] ?? null) === 1062) {
-            fwrite(STDERR, "A user with that email already exists.\n");
-
-            return 1;
-        }
-
-        fwrite(STDERR, 'Could not create the user: ' . $exception->getMessage() . PHP_EOL);
-
-        return 1;
-    }
-
-    printf("created  #%d  %s  (%s)\n", $id, $email, $role->value);
-
-    if ($generated) {
-        echo "password: {$password}\n";
-        echo "This is shown once; store it in the password manager now.\n";
-    }
-
-    return 0;
-}
 
 /**
  * @param array<int, string> $options Arguments after the command name.
@@ -1704,14 +1624,4 @@ function printDiagnostics(Application $app, array $options = []): int
     }
 
     return $failed === 0 ? 0 : 1;
-}
-
-/**
- * Twenty characters, as it always was: long enough to read off a terminal, and the alphabet omits
- * the characters a person mistypes. The generator lives in App\Support\GeneratedPassword now,
- * shared with CreateUserAccount, which uses a different length on purpose.
- */
-function generatePassword(): string
-{
-    return GeneratedPassword::make(20);
 }
