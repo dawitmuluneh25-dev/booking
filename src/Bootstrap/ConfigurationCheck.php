@@ -78,9 +78,25 @@ final class ConfigurationCheck
         // Private clinical uploads inside the document root would be fetchable by URL, which is the
         // one storage mistake that turns a file-upload feature into a disclosure. `Config` already
         // resolves a relative path against the application root; this checks the result.
+        //
+        // Both sides are normalised before they are compared. They used to be compared as raw
+        // strings, so `var/../public/clinical` — which is `public/clinical` — did not look like it
+        // started with `public/`, and the guard reported OK on exactly the configuration it exists
+        // to reject. A guard a typo can step around is not a guard.
         $storage = self::normalise($config->documentStoragePath());
-        $publicRoot = rtrim(self::normalise($config->publicRoot()), '/') . '/';
-        $insidePublic = str_starts_with($storage, $publicRoot);
+        $publicRoot = self::normalise($config->publicRoot());
+        $insidePublic = self::inside($storage, $publicRoot);
+
+        // A symlinked storage directory can sit outside the root under one name and inside it under
+        // another. Where both paths exist, the resolved forms are the answer.
+        if (!$insidePublic && is_dir($storage) && is_dir($publicRoot)) {
+            $realStorage = realpath($storage);
+            $realPublic = realpath($publicRoot);
+
+            if ($realStorage !== false && $realPublic !== false) {
+                $insidePublic = self::inside(self::normalise($realStorage), self::normalise($realPublic));
+            }
+        }
 
         $findings[] = self::finding(
             'DOCUMENT_STORAGE_PATH',
@@ -92,6 +108,12 @@ final class ConfigurationCheck
         );
 
         return $findings;
+    }
+
+    /** Whether $path is $root or sits beneath it. Both must already be normalised. */
+    private static function inside(string $path, string $root): bool
+    {
+        return $path === $root || str_starts_with($path, $root . '/');
     }
 
     /**
@@ -118,8 +140,48 @@ final class ConfigurationCheck
         return ['name' => $name, 'level' => $level, 'detail' => $detail];
     }
 
+    /**
+     * A path with `.`, `..` and repeated separators resolved, so two spellings of one directory
+     * compare equal.
+     *
+     * A Windows drive (`C:`) and a leading `/` are carried through: dropping either would turn an
+     * absolute path into a relative one and compare it against the wrong root. `..` above a rooted
+     * path stays at the root; above a relative path it is kept, because `../x` and `x` are not the
+     * same directory.
+     */
     private static function normalise(string $path): string
     {
-        return rtrim(str_replace('\\', '/', $path), '/');
+        $path = str_replace('\\', '/', $path);
+
+        $prefix = '';
+        if (preg_match('#\A[A-Za-z]:#', $path) === 1) {
+            $prefix = substr($path, 0, 2);
+            $path = substr($path, 2);
+        }
+
+        $rooted = str_starts_with($path, '/');
+
+        $segments = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+
+            if ($segment === '..') {
+                if ($segments !== [] && end($segments) !== '..') {
+                    array_pop($segments);
+                } elseif (!$rooted) {
+                    $segments[] = '..';
+                }
+
+                continue;
+            }
+
+            $segments[] = $segment;
+        }
+
+        $normalised = $prefix . ($rooted ? '/' : '') . implode('/', $segments);
+
+        return $normalised === '' ? '.' : $normalised;
     }
 }
