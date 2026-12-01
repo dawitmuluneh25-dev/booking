@@ -84,25 +84,48 @@ if ($command === 'config:check') {
     exit(configurationCheck($root));
 }
 
+// `help` is answered before the application boots, for the same reason `config:check` is. Booting
+// connects to the database, so the first command anyone types on a host that will not start used to
+// be the one that died: `php bin/console` with no argument resolved to `help`, which was behind the
+// boot, and an unreachable database produced an uncaught PDOException with a stack trace and the
+// absolute paths of the installation. The list of commands that work is exactly what is wanted at
+// that moment, and it is the one thing that does not need a database to print.
+if ($command === 'help') {
+    echo helpText();
+
+    exit(0);
+}
+
 // A backup that cannot boot is still a scheduled backup that failed. Booting connects to the database
 // and builds the router, so an unreachable database once produced a PHP fatal (exit 255, stack trace,
 // no alert) instead of the exit 1 an operator or a cron wrapper can act on. D-09 asks for the failure
 // to be recorded and alerted; "the process died" satisfies neither.
+//
+// Every other command now gets the same treatment, with a different answer: one line naming the
+// problem and exit 2, rather than a trace. Exit 2 means "could not start, or refused before touching
+// anything" — the meaning `db:backup --require-encryption` already gave it when the key was missing.
+// Exit 1 stays what it always was: the command ran and reported failure.
 try {
     $app = Application::boot($root);
 } catch (Throwable $bootFailure) {
-    if ($command !== 'db:backup') {
-        throw $bootFailure;
+    if ($command === 'db:backup') {
+        BackupAlert::record(
+            (new \App\Bootstrap\Config($root))->backupDirectory(),
+            'boot-failed',
+            $bootFailure->getMessage(),
+        );
+        fwrite(STDERR, 'Backup failed before it could start: ' . $bootFailure->getMessage() . PHP_EOL);
+
+        exit(1);
     }
 
-    BackupAlert::record(
-        (new \App\Bootstrap\Config($root))->backupDirectory(),
-        'boot-failed',
-        $bootFailure->getMessage(),
-    );
-    fwrite(STDERR, 'Backup failed before it could start: ' . $bootFailure->getMessage() . PHP_EOL);
+    fwrite(STDERR, 'Cannot start `' . $command . '`: ' . $bootFailure->getMessage() . PHP_EOL);
+    fwrite(STDERR, 'The application could not boot, so the command did not run and nothing was'
+        . ' changed.' . PHP_EOL);
+    fwrite(STDERR, 'Run `php bin/console config:check` for the configuration report, and'
+        . ' `php bin/console help` for the commands that work without a database.' . PHP_EOL);
 
-    exit(1);
+    exit(2);
 }
 
 // Commands are being extracted from the switch below one at a time, and this map is where they
@@ -239,71 +262,94 @@ switch ($command) {
     case 'release:gates':
         exit(reportReleaseGates($app, $options));
 
-    case 'help':
     default:
-        echo <<<TXT
-        Booking console
+        fwrite(STDERR, 'Unknown command `' . $command . '`.' . PHP_EOL . PHP_EOL);
+        echo helpText();
 
-          php bin/console doctor              Check runtime, configuration and database
-          php bin/console migrate             Apply pending migrations
-          php bin/console migrate --dry-run   Show what would be applied
-          php bin/console migrate:status      List migrations and their state
-          php bin/console bookings:list       Print the next 20 bookings
-          php bin/console booking:show BK-…   Show one booking
-          php bin/console booking:confirm BK-… [--actor=you]
-          php bin/console booking:cancel BK-… [--actor=you] [--reason="…"]
-          php bin/console booking:complete BK-… [--actor=you]
+        exit(1);
+}
 
-          php bin/console user:create <email> <name> <admin|staff> [--password=…]
-          php bin/console user:list
-          php bin/console user:reset-token <email>
-          php bin/console user:deactivate <email> --actor=<email>
-          php bin/console user:reactivate <email> --actor=<email>
+/**
+ * The command list, printed without booting.
+ *
+ * It is a function rather than a `case` so that `help` can be answered before `Application::boot()`.
+ * Booting connects to the database, so a `case` meant the first command an operator types on a host
+ * that will not start was the one that produced a stack trace — and the list of commands that work
+ * is precisely what is wanted at that moment.
+ *
+ * It also says which commands need no database, because the reader who needs that answer is reading
+ * this list on a host whose database is already unreachable.
+ */
+function helpText(): string
+{
+    $lines = [
+        'Booking console',
+        '',
+        '  These work on a host whose database is unreachable:',
+        '  php bin/console help                This list',
+        '  php bin/console config:check        Validate configuration before a boot',
+        '  php bin/console db:backup --key     Print a new BACKUP_ENCRYPTION_KEY and exit',
+        '',
+        '  These boot the application and therefore need a database:',
+        '  php bin/console doctor              Check runtime, configuration and database',
+        '  php bin/console migrate             Apply pending migrations',
+        '  php bin/console migrate --dry-run   Show what would be applied',
+        '  php bin/console migrate:status      List migrations and their state',
+        '  php bin/console bookings:list       Print the next 20 bookings',
+        '  php bin/console booking:show BK-…   Show one booking',
+        '  php bin/console booking:confirm BK-… [--actor=you]',
+        '  php bin/console booking:cancel BK-… [--actor=you] [--reason="…"]',
+        '  php bin/console booking:complete BK-… [--actor=you]',
+        '',
+        '  php bin/console user:create <email> <name> <admin|staff> [--password=…]',
+        '  php bin/console user:list',
+        '  php bin/console user:reset-token <email>',
+        '  php bin/console user:deactivate <email> --actor=<email>',
+        '  php bin/console user:reactivate <email> --actor=<email>',
+        '',
+        '  php bin/console outbox:list [--limit=20]',
+        '  php bin/console outbox:dispatch [--limit=20]',
+        '  php bin/console outbox:receipt <provider-message-id> [--at="2026-11-13 09:00:00"]',
+        '',
+        '  php bin/console diag                  Print the operational checks',
+        '  php bin/console db:backup [--prune=14] [--require-encryption]',
+        '  php bin/console db:backups',
+        '  php bin/console db:restore-drill [--file=…] [--database=…_drill] [--keep]',
+        '  php bin/console logs:review [--level=error] [--limit=30]',
+        '',
+        '  php bin/console retention:plan',
+        '  php bin/console retention:purge [--days=2557] [--yes] [--limit=500]',
+        '',
+        '  php bin/console accounts:requests [--expire]',
+        '',
+        'accounts:requests lists the referring-account queue and, with --expire,',
+        'closes anything nobody answered in 60 days. Receiving no answer is not a',
+        'decision, so it is recorded as expiry rather than approval or refusal.',
+        '',
+        '  php bin/console demo:seed [--yes] [--password=…]',
+        '  php bin/console content:sync        Import the service and policy pages as drafts',
+        '  php bin/console content:withdraw <content-key> --actor=<email> --yes',
+        '                                      Take a published page down, and say who decided it',
+        '  php bin/console backup:key-check     Check the backup key\'s custody against D-08',
+        '  php bin/console security:credentials [--require-recorded] [--today=YYYY-MM-DD]',
+        '                                      Print the D-10 credential register and what is overdue',
+        '  php bin/console notify:preflight         Can the configured driver actually deliver?',
+        '  php bin/console notify:queue-health      Is the outbox being drained?',
+        '  php bin/console notify:dispatch-check [--interval=5]',
+        '                                      Did the dispatcher run at all, and recently?',
+        '  php bin/console release:gates [--json]   Print the seven §3.2 release gates and their evidence',
+        '  php bin/console escalation:seed-register',
+        '                                      Create the five D-06 route categories, empty and inactive',
+        '',
+        'user:create prints a generated password once when --password is omitted.',
+        'outbox:dispatch is meant to run from cron, never from a web request.',
+        'outbox:receipt records that the provider reported delivery; it sends nothing,',
+        'and refuses an id belonging to a message this system never handed over.',
+        'demo:seed fills an empty development database with fictional records and',
+        'refuses to run in production. It prints one password for every demo account.',
+    ];
 
-          php bin/console outbox:list [--limit=20]
-          php bin/console outbox:dispatch [--limit=20]
-          php bin/console outbox:receipt <provider-message-id> [--at="2026-11-13 09:00:00"]
-
-          php bin/console diag                  Print the operational checks
-          php bin/console db:backup [--prune=14] [--require-encryption]
-          php bin/console db:backup --key      Print a new BACKUP_ENCRYPTION_KEY and exit
-          php bin/console db:backups
-          php bin/console db:restore-drill [--file=…] [--database=…_drill] [--keep]
-          php bin/console logs:review [--level=error] [--limit=30]
-
-          php bin/console retention:plan
-          php bin/console retention:purge [--days=2557] [--yes] [--limit=500]
-
-          php bin/console accounts:requests [--expire]
-
-        accounts:requests lists the referring-account queue and, with --expire,
-        closes anything nobody answered in 60 days. Receiving no answer is not a
-        decision, so it is recorded as expiry rather than approval or refusal.
-
-          php bin/console demo:seed [--yes] [--password=…]
-          php bin/console content:sync        Import the service and policy pages as drafts
-          php bin/console content:withdraw <content-key> --actor=<email> --yes
-                                              Take a published page down, and say who decided it
-          php bin/console backup:key-check     Check the backup key's custody against D-08
-          php bin/console security:credentials [--require-recorded] [--today=YYYY-MM-DD]
-                                              Print the D-10 credential register and what is overdue
-          php bin/console notify:preflight         Can the configured driver actually deliver?
-          php bin/console notify:queue-health      Is the outbox being drained?
-          php bin/console notify:dispatch-check [--interval=5]
-                                              Did the dispatcher run at all, and recently?
-          php bin/console release:gates [--json]   Print the seven §3.2 release gates and their evidence
-          php bin/console escalation:seed-register
-                                              Create the five D-06 route categories, empty and inactive
-
-        user:create prints a generated password once when --password is omitted.
-        outbox:dispatch is meant to run from cron, never from a web request.
-        outbox:receipt records that the provider reported delivery; it sends nothing,
-        and refuses an id belonging to a message this system never handed over.
-        demo:seed fills an empty development database with fictional records and
-        refuses to run in production. It prints one password for every demo account.
-
-        TXT;
-        exit($command === 'help' ? 0 : 1);
+    return implode(PHP_EOL, $lines) . PHP_EOL;
 }
 
 /**
