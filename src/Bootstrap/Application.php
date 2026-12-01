@@ -242,7 +242,7 @@ final class Application implements
             $config,
             new View($config->root('templates'), ['appName' => $config->appName()]),
             $router,
-            new Logger($config->root('var/logs')),
+            new Logger($config->root('var/logs'), $config->logLevel()),
             $notificationSettings,
         ));
 

@@ -87,9 +87,26 @@ final class Config
         return Env::bool('SESSION_SECURE', false);
     }
 
+    /**
+     * The minimum severity `Logger` writes.
+     *
+     * It defaulted to `debug` everywhere, including production, which meant a host that never set
+     * `LOG_LEVEL` wrote every record — including the ones carrying a patient reference, an email
+     * address and the reason a request was refused. A production default of `warning` is the
+     * setting an operator would have chosen had they been asked; `debug` remains the default
+     * everywhere else, where the volume is the point.
+     *
+     * An explicit value always wins, so `LOG_LEVEL=debug` in production still gets everything.
+     */
     public function logLevel(): string
     {
-        return (string) Env::get('LOG_LEVEL', 'debug');
+        $configured = trim((string) Env::get('LOG_LEVEL', ''));
+
+        if ($configured !== '') {
+            return $configured;
+        }
+
+        return $this->isProduction() ? 'warning' : 'debug';
     }
 
     public function logPath(): string

@@ -12,6 +12,24 @@ use RuntimeException;
 final class Logger
 {
     /**
+     * Severity order, lowest first. Only `info` and `error` are emitted today; the rest of the scale
+     * exists so that `LOG_LEVEL` means the same thing it means everywhere else, and so that adding a
+     * level later does not require deciding the comparison again.
+     *
+     * @var array<string, int>
+     */
+    private const RANKS = [
+        'debug' => 10,
+        'info' => 20,
+        'notice' => 30,
+        'warning' => 40,
+        'error' => 50,
+        'critical' => 60,
+        'alert' => 70,
+        'emergency' => 80,
+    ];
+
+    /**
      * The correlation id for this request or console run.
      *
      * Set once, by the composition root or the kernel, and copied into every record. It used to be
@@ -21,8 +39,25 @@ final class Logger
      */
     private ?string $requestId = null;
 
-    public function __construct(private readonly string $directory)
-    {
+    /** Records below this rank are not written. */
+    private readonly int $minimumRank;
+
+    /**
+     * `$minimumLevel` is `LOG_LEVEL` as `Config` resolved it.
+     *
+     * It used to be read by `Config::logLevel()` and consulted by nothing: every record was written
+     * at every setting, so a host that had set `LOG_LEVEL=warning` to reduce the patient data
+     * landing in `var/logs` had reduced nothing. A control that reads as protection and is not is
+     * worse than no control, because it stops anyone from asking.
+     *
+     * An unrecognised level falls back to `debug` — the permissive direction. Losing an error
+     * record because of a typo in an environment file is the failure worth avoiding.
+     */
+    public function __construct(
+        private readonly string $directory,
+        string $minimumLevel = 'debug',
+    ) {
+        $this->minimumRank = self::threshold($minimumLevel);
     }
 
     public function withRequestId(string $requestId): void
@@ -42,9 +77,31 @@ final class Logger
         $this->write('error', $message, $context);
     }
 
+    /**
+     * The configured threshold, resolved permissively: an unset or unrecognised setting must not
+     * hide records, so it becomes the lowest rank rather than the highest.
+     */
+    private static function threshold(string $level): int
+    {
+        return self::RANKS[strtolower(trim($level))] ?? self::RANKS['debug'];
+    }
+
+    /**
+     * A record's rank, resolved permissively in the other direction: a level this class does not
+     * know about is treated as the most severe, so it is never silently dropped.
+     */
+    private static function severity(string $level): int
+    {
+        return self::RANKS[strtolower(trim($level))] ?? self::RANKS['emergency'];
+    }
+
     /** @param array<string, mixed> $context */
     private function write(string $level, string $message, array $context): void
     {
+        if (self::severity($level) < $this->minimumRank) {
+            return;
+        }
+
         $record = [
             'ts' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.vP'),
             'level' => $level,
