@@ -39,4 +39,11 @@ Thumbs.db
 # Backups
 /var/backups/*
 !/var/backups/.gitkeep
+
+# Quarantined backups: dumps withdrawn from the live directory but not yet cleared for
+# deletion, e.g. the pre-encryption `booking-20261118-012201.sql.gz`. Runtime state on one
+# host, never source. `*.sql.gz` above already covers the dumps; this keeps the directory
+# (and the note explaining it) out of the tree entirely.
+/var/backups-quarantine/
+
 outputs/
