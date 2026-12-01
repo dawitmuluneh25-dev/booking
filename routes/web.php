@@ -47,20 +47,20 @@ use App\Http\RouteAccess;
 return static function (Application $app): void {
     $router = $app->router();
 
-    $home = new HomeController($app->view(), $app->auth());
-    $auth = new AuthController($app->view(), $app->auth(), $app->auditTrail());
-    $reset = new PasswordResetController($app->view(), $app->auth());
-    $notifications = new NotificationController(
+    $home = static fn (): HomeController => new HomeController($app->view(), $app->auth());
+    $auth = static fn (): AuthController => new AuthController($app->view(), $app->auth(), $app->auditTrail());
+    $reset = static fn (): PasswordResetController => new PasswordResetController($app->view(), $app->auth());
+    $notifications = static fn (): NotificationController => new NotificationController(
         $app->view(),
         $app->auth(),
         $app->gate(),
         $app->notificationFeed(),
     );
-    $forgot = new ForgotPasswordController(
+    $forgot = static fn (): ForgotPasswordController => new ForgotPasswordController(
         $app->view(),
         new RequestPasswordReset($app->auth(), $app->outbox(), $app->config()->baseUrl()),
     );
-    $adminUsers = new AdminUserController(
+    $adminUsers = static fn (): AdminUserController => new AdminUserController(
         $app->view(),
         $app->users(),
         $app->auth(),
@@ -68,12 +68,12 @@ return static function (Application $app): void {
         $app->createUserAccount(),
         $app->changeUserRole(),
     );
-    $accountRequests = new AccountRequestController(
+    $accountRequests = static fn (): AccountRequestController => new AccountRequestController(
         $app->view(),
         $app->requestAccount(),
         $app->config()->appSecret(),
     );
-    $adminAccountRequests = new AdminAccountRequestController(
+    $adminAccountRequests = static fn (): AdminAccountRequestController => new AdminAccountRequestController(
         $app->view(),
         $app->accountRequests(),
         $app->auth(),
@@ -81,9 +81,9 @@ return static function (Application $app): void {
         $app->approveAccountRequest(),
         $app->rejectAccountRequest(),
     );
-    $admin = new AdminController($app->view(), $app->auth(), $app->gate());
+    $admin = static fn (): AdminController => new AdminController($app->view(), $app->auth(), $app->gate());
 
-    $audit = new AdminAuditController(
+    $audit = static fn (): AdminAuditController => new AdminAuditController(
         $app->view(),
         $app->auth(),
         $app->gate(),
@@ -92,14 +92,14 @@ return static function (Application $app): void {
         $app->retentionRepository(),
     );
 
-    $hours = new AdminHoursController(
+    $hours = static fn (): AdminHoursController => new AdminHoursController(
         $app->view(),
         $app->auth(),
         $app->gate(),
         $app->calendar(),
     );
 
-    $physicians = new AdminPhysicianController(
+    $physicians = static fn (): AdminPhysicianController => new AdminPhysicianController(
         $app->view(),
         $app->gate(),
         $app->physicians(),
@@ -107,7 +107,7 @@ return static function (Application $app): void {
         $app->config()->timezone(),
     );
 
-    $resources = new AdminResourceController(
+    $resources = static fn (): AdminResourceController => new AdminResourceController(
         $app->view(),
         $app->auth(),
         $app->gate(),
@@ -117,7 +117,7 @@ return static function (Application $app): void {
         $app->config()->timezone(),
     );
 
-    $laboratories = new AdminLaboratoryController(
+    $laboratories = static fn (): AdminLaboratoryController => new AdminLaboratoryController(
         $app->view(),
         $app->auth(),
         $app->gate(),
@@ -128,7 +128,7 @@ return static function (Application $app): void {
     // The credential register a clinical approval is checked against (Decision 6,
     // AC-009). Read it as "what a verification is made of": who, against what
     // evidence, in force from when, until when, covering which procedures.
-    $practitioners = new PractitionerRegisterController(
+    $practitioners = static fn (): PractitionerRegisterController => new PractitionerRegisterController(
         $app->view(),
         $app->auth(),
         $app->gate(),
@@ -142,7 +142,7 @@ return static function (Application $app): void {
         $app->config()->timezone(),
     );
 
-    $content = new AdminContentController(
+    $content = static fn (): AdminContentController => new AdminContentController(
         $app->view(),
         $app->auth(),
         $app->gate(),
@@ -151,14 +151,14 @@ return static function (Application $app): void {
         $app->withdrawContent(),
     );
 
-    $diagnostics = new AdminDiagnosticsController(
+    $diagnostics = static fn (): AdminDiagnosticsController => new AdminDiagnosticsController(
         $app->view(),
         $app->auth(),
         $app->gate(),
         $app,
     );
 
-    $availability = new AvailabilityController(
+    $availability = static fn (): AvailabilityController => new AvailabilityController(
         $app->view(),
         $app,
         $app->config()->timezone(),
@@ -174,41 +174,41 @@ return static function (Application $app): void {
         $app->gate(),
     );
 
-    $router->get('/', static fn (Request $request) => $home->index($request), RouteAccess::public('public home page'));
+    $router->get('/', static fn (Request $request) => $home()->index($request), RouteAccess::public('public home page'));
 
-    $services = new ServiceController($app->view(), $app->auth(), $app->content());
+    $services = static fn (): ServiceController => new ServiceController($app->view(), $app->auth(), $app->content());
 
     // §17 pages, written for somebody who has not signed in and carrying §17.5's
     // approver and review date from the content record rather than a template.
     $router->get(
         '/services',
-        static fn (Request $request) => $services->index($request),
+        static fn (Request $request) => $services()->index($request),
         RouteAccess::public('public service index'),
     );
     $router->get(
         '/services/{slug}',
-        static fn (Request $request, array $params) => $services->show($request, $params),
+        static fn (Request $request, array $params) => $services()->show($request, $params),
         RouteAccess::public('public service page'),
     );
 
-    $policy = new PolicyController($app->view(), $app->auth(), $app->content());
+    $policy = static fn (): PolicyController => new PolicyController($app->view(), $app->auth(), $app->content());
 
     // HR-WEB-CONTENT-R1-001. Each path names its content key explicitly rather than
     // deriving it from the URL, so a page cannot be reached under a key it is not.
     // Until a version is published with an approver and a review date these return 404.
     $router->get(
         '/privacy',
-        static fn (Request $request) => $policy->show($request, 'policy.privacy'),
+        static fn (Request $request) => $policy()->show($request, 'policy.privacy'),
         RouteAccess::public('privacy notice'),
     );
     $router->get(
         '/booking-policy',
-        static fn (Request $request) => $policy->show($request, 'policy.booking'),
+        static fn (Request $request) => $policy()->show($request, 'policy.booking'),
         RouteAccess::public('booking policy'),
     );
     $router->get(
         '/referral-guidance',
-        static fn (Request $request) => $policy->show($request, 'policy.referral'),
+        static fn (Request $request) => $policy()->show($request, 'policy.referral'),
         RouteAccess::public('referral guidance'),
     );
 
@@ -218,41 +218,41 @@ return static function (Application $app): void {
     // the address already has an account.
     $router->get(
         '/request-account',
-        static fn (Request $request) => $accountRequests->show($request),
+        static fn (Request $request) => $accountRequests()->show($request),
         RouteAccess::public('referring account request form'),
     );
     $router->post(
         '/request-account',
-        static fn (Request $request) => $accountRequests->store($request),
+        static fn (Request $request) => $accountRequests()->store($request),
         RouteAccess::public('referring account request submission'),
     );
 
     $router->get(
         '/login',
-        static fn (Request $request) => $auth->showLogin($request),
+        static fn (Request $request) => $auth()->showLogin($request),
         RouteAccess::public('sign-in form'),
     );
     $router->post(
         '/login',
-        static fn (Request $request) => $auth->login($request),
+        static fn (Request $request) => $auth()->login($request),
         RouteAccess::public('sign-in submission'),
     );
     $router->get(
         '/notifications',
-        static fn (Request $request) => $notifications->index($request),
+        static fn (Request $request) => $notifications()->index($request),
         RouteAccess::permission(Permission::NotificationRead),
     );
 
-    $router->post('/logout', static fn (Request $request) => $auth->logout($request), RouteAccess::authenticated());
+    $router->post('/logout', static fn (Request $request) => $auth()->logout($request), RouteAccess::authenticated());
 
     $router->get(
         '/password/reset/{token}',
-        static fn (Request $request, array $params) => $reset->show($request, $params),
+        static fn (Request $request, array $params) => $reset()->show($request, $params),
         RouteAccess::public('password reset link from email'),
     );
     $router->post(
         '/password/reset/{token}',
-        static fn (Request $request, array $params) => $reset->update($request, $params),
+        static fn (Request $request, array $params) => $reset()->update($request, $params),
         RouteAccess::public('password reset submission'),
     );
 
@@ -260,18 +260,18 @@ return static function (Application $app): void {
     // them back in has to be public. It answers identically for every address.
     $router->get(
         '/password/forgot',
-        static fn (Request $request) => $forgot->show($request),
+        static fn (Request $request) => $forgot()->show($request),
         RouteAccess::public('request a password reset link'),
     );
     $router->post(
         '/password/forgot',
-        static fn (Request $request) => $forgot->store($request),
+        static fn (Request $request) => $forgot()->store($request),
         RouteAccess::public('password reset request submission'),
     );
 
     $router->get(
         '/availability',
-        static fn (Request $request) => $availability->index($request),
+        static fn (Request $request) => $availability()->index($request),
         RouteAccess::public('availability before sign-in'),
     );
 
@@ -308,22 +308,22 @@ return static function (Application $app): void {
 
     $router->get(
         '/admin',
-        static fn (Request $request) => $admin->index($request),
+        static fn (Request $request) => $admin()->index($request),
         RouteAccess::permission(Permission::SystemMaintain),
     );
     $router->get(
         '/admin/users',
-        static fn (Request $request) => $adminUsers->index($request),
+        static fn (Request $request) => $adminUsers()->index($request),
         RouteAccess::permission(Permission::UsersManage),
     );
     $router->post(
         '/admin/users',
-        static fn (Request $request) => $adminUsers->store($request),
+        static fn (Request $request) => $adminUsers()->store($request),
         RouteAccess::permission(Permission::UsersManage),
     );
     $router->post(
         '/admin/users/role',
-        static fn (Request $request) => $adminUsers->changeRole($request),
+        static fn (Request $request) => $adminUsers()->changeRole($request),
         RouteAccess::permission(Permission::UsersManage),
     );
 
@@ -332,77 +332,77 @@ return static function (Application $app): void {
     // which each handler checks again rather than trusting the route.
     $router->get(
         '/admin/account-requests',
-        static fn (Request $request) => $adminAccountRequests->index($request),
+        static fn (Request $request) => $adminAccountRequests()->index($request),
         RouteAccess::permission(Permission::AccountRequestTriage),
     );
     $router->post(
         '/admin/account-requests/{id}/approve',
-        static fn (Request $request, array $params) => $adminAccountRequests->approve($request, $params),
+        static fn (Request $request, array $params) => $adminAccountRequests()->approve($request, $params),
         RouteAccess::permission(Permission::UsersManage),
     );
     $router->post(
         '/admin/account-requests/{id}/reject',
-        static fn (Request $request, array $params) => $adminAccountRequests->reject($request, $params),
+        static fn (Request $request, array $params) => $adminAccountRequests()->reject($request, $params),
         RouteAccess::permission(Permission::UsersManage),
     );
     $router->get(
         '/admin/audit',
-        static fn (Request $request) => $audit->index($request),
+        static fn (Request $request) => $audit()->index($request),
         RouteAccess::permission(Permission::SystemMaintain),
     );
     $router->get(
         '/admin/hours',
-        static fn (Request $request) => $hours->index($request),
+        static fn (Request $request) => $hours()->index($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->post(
         '/admin/hours',
-        static fn (Request $request) => $hours->update($request),
+        static fn (Request $request) => $hours()->update($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->get(
         '/admin/physicians',
-        static fn (Request $request) => $physicians->index($request),
+        static fn (Request $request) => $physicians()->index($request),
         RouteAccess::permission(Permission::UsersManage),
     );
     $router->post(
         '/admin/physicians/{id}/verify',
-        static fn (Request $request, array $params) => $physicians->verify($request, $params),
+        static fn (Request $request, array $params) => $physicians()->verify($request, $params),
         RouteAccess::permission(Permission::UsersManage),
     );
     $router->post(
         '/admin/physicians/{id}/suspend',
-        static fn (Request $request, array $params) => $physicians->suspend($request, $params),
+        static fn (Request $request, array $params) => $physicians()->suspend($request, $params),
         RouteAccess::permission(Permission::UsersManage),
     );
     $router->post(
         '/admin/physicians/{id}/reject',
-        static fn (Request $request, array $params) => $physicians->reject($request, $params),
+        static fn (Request $request, array $params) => $physicians()->reject($request, $params),
         RouteAccess::permission(Permission::UsersManage),
     );
     $router->get(
         '/admin/resources',
-        static fn (Request $request) => $resources->index($request),
+        static fn (Request $request) => $resources()->index($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->post(
         '/admin/resources',
-        static fn (Request $request) => $resources->update($request),
+        static fn (Request $request) => $resources()->update($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->post(
         '/admin/resources/create',
-        static fn (Request $request) => $resources->store($request),
+        static fn (Request $request) => $resources()->store($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->post(
         '/admin/resources/{id}',
-        static fn (Request $request, array $params) => $resources->edit($request, $params),
+        static fn (Request $request, array $params) => $resources()->edit($request, $params),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->post(
         '/admin/resources/{id}/week',
-        static fn (Request $request, array $params) => $resources->saveWeek($request, $params),
+        static fn (Request $request, array $params) => $resources()->saveWeek($request, $params),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     // The laboratory catalogue a specimen dispatch will reference (§19.1). There is
@@ -410,21 +410,21 @@ return static function (Application $app): void {
     // must keep naming where they went.
     $router->get(
         '/admin/laboratories',
-        static fn (Request $request) => $laboratories->index($request),
+        static fn (Request $request) => $laboratories()->index($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->post(
         '/admin/laboratories',
-        static fn (Request $request) => $laboratories->store($request),
+        static fn (Request $request) => $laboratories()->store($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->post(
         '/admin/laboratories/{id}',
-        static fn (Request $request, array $params) => $laboratories->toggle($request, $params),
+        static fn (Request $request, array $params) => $laboratories()->toggle($request, $params),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
 
-    $escalationRoutesAdmin = new AdminEscalationRouteController(
+    $escalationRoutesAdmin = static fn (): AdminEscalationRouteController => new AdminEscalationRouteController(
         $app->view(),
         $app->auth(),
         $app->gate(),
@@ -444,30 +444,30 @@ return static function (Application $app): void {
     // interval.
     $router->get(
         '/admin/escalation-routes',
-        static fn (Request $request) => $escalationRoutesAdmin->index($request),
+        static fn (Request $request) => $escalationRoutesAdmin()->index($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->post(
         '/admin/escalation-routes',
-        static fn (Request $request) => $escalationRoutesAdmin->store($request),
+        static fn (Request $request) => $escalationRoutesAdmin()->store($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     // Verifying is a separate act from recording: it names who checked, when, and how.
     $router->post(
         '/admin/escalation-routes/{id}/verify',
-        static fn (Request $request, array $params) => $escalationRoutesAdmin->verify($request, $params),
+        static fn (Request $request, array $params) => $escalationRoutesAdmin()->verify($request, $params),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->post(
         '/admin/escalation-routes/{id}/retire',
-        static fn (Request $request, array $params) => $escalationRoutesAdmin->retire($request, $params),
+        static fn (Request $request, array $params) => $escalationRoutesAdmin()->retire($request, $params),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
 
     // The five operational appointments (D-05), stored in the database (D-08). Same permission as the
     // escalation roster, and for the same reason: it is operational configuration, and holding an
     // appointment grants no access of its own.
-    $operationsAdmin = new AdminOperationsController(
+    $operationsAdmin = static fn (): AdminOperationsController => new AdminOperationsController(
         $app->view(),
         $app->auth(),
         $app->gate(),
@@ -478,12 +478,12 @@ return static function (Application $app): void {
 
     $router->get(
         '/admin/operations',
-        static fn (Request $request) => $operationsAdmin->index($request),
+        static fn (Request $request) => $operationsAdmin()->index($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
     $router->post(
         '/admin/operations',
-        static fn (Request $request) => $operationsAdmin->update($request),
+        static fn (Request $request) => $operationsAdmin()->update($request),
         RouteAccess::permission(Permission::ClinicConfigure),
     );
 
@@ -494,12 +494,12 @@ return static function (Application $app): void {
     // can satisfy it for itself, so the separation is the control.
     $router->get(
         '/practitioners',
-        static fn (Request $request) => $practitioners->index($request),
+        static fn (Request $request) => $practitioners()->index($request),
         RouteAccess::permission(Permission::ClinicalCredentialManage),
     );
     $router->post(
         '/practitioners/credentials',
-        static fn (Request $request) => $practitioners->recordCredential($request),
+        static fn (Request $request) => $practitioners()->recordCredential($request),
         RouteAccess::permission(Permission::ClinicalCredentialManage),
     );
     // Suspension is reversible and revocation is not, so state changes are one
@@ -507,19 +507,19 @@ return static function (Application $app): void {
     // have to be kept in step with the enum.
     $router->post(
         '/practitioners/credentials/{credentialId}/status',
-        static fn (Request $request, array $params) => $practitioners->changeStatus($request, $params),
+        static fn (Request $request, array $params) => $practitioners()->changeStatus($request, $params),
         RouteAccess::permission(Permission::ClinicalCredentialManage),
     );
     $router->post(
         '/practitioners/credentials/{credentialId}/privileges',
-        static fn (Request $request, array $params) => $practitioners->grantPrivilege($request, $params),
+        static fn (Request $request, array $params) => $practitioners()->grantPrivilege($request, $params),
         RouteAccess::permission(Permission::ClinicalCredentialManage),
     );
     // Ending a privilege is a date, not a deletion: the row stays and says when the
     // authority stopped, so decisions taken while it was open stay explainable.
     $router->post(
         '/practitioners/privileges/{privilegeId}/end',
-        static fn (Request $request, array $params) => $practitioners->endPrivilege($request, $params),
+        static fn (Request $request, array $params) => $practitioners()->endPrivilege($request, $params),
         RouteAccess::permission(Permission::ClinicalCredentialManage),
     );
 
@@ -527,27 +527,27 @@ return static function (Application $app): void {
     // also the screen that says why a page is not showing.
     $router->get(
         '/admin/content',
-        static fn (Request $request) => $content->index($request),
+        static fn (Request $request) => $content()->index($request),
         RouteAccess::permission(Permission::ContentPublish),
     );
     $router->post(
         '/admin/content/{id}/publish',
-        static fn (Request $request, array $params) => $content->publish($request, $params),
+        static fn (Request $request, array $params) => $content()->publish($request, $params),
         RouteAccess::permission(Permission::ContentPublish),
     );
     $router->post(
         '/admin/content/{id}/withdraw',
-        static fn (Request $request, array $params) => $content->withdraw($request, $params),
+        static fn (Request $request, array $params) => $content()->withdraw($request, $params),
         RouteAccess::permission(Permission::ContentPublish),
     );
 
     $router->get(
         '/admin/diagnostics',
-        static fn (Request $request) => $diagnostics->index($request),
+        static fn (Request $request) => $diagnostics()->index($request),
         RouteAccess::permission(Permission::SystemMaintain),
     );
 
-    $schedule = new ScheduleController(
+    $schedule = static fn (): ScheduleController => new ScheduleController(
         $app->view(),
         $app->gate(),
         $app->logger(),
@@ -557,36 +557,36 @@ return static function (Application $app): void {
 
     $router->get(
         '/schedule',
-        static fn (Request $request) => $schedule->index($request),
+        static fn (Request $request) => $schedule()->index($request),
         RouteAccess::permission(Permission::ScheduleManage),
     );
     $router->get(
         '/schedule/book',
-        static fn (Request $request) => $schedule->create($request),
+        static fn (Request $request) => $schedule()->create($request),
         RouteAccess::permission(Permission::ScheduleManage),
     );
     $router->post(
         '/schedule/book',
-        static fn (Request $request) => $schedule->store($request),
+        static fn (Request $request) => $schedule()->store($request),
         RouteAccess::permission(Permission::ScheduleManage),
     );
     $router->get(
         '/schedule/{reference}/move',
-        static fn (Request $request, array $params) => $schedule->move($request, $params),
+        static fn (Request $request, array $params) => $schedule()->move($request, $params),
         RouteAccess::permission(Permission::ScheduleManage),
     );
     $router->post(
         '/schedule/{reference}/reschedule',
-        static fn (Request $request, array $params) => $schedule->reschedule($request, $params),
+        static fn (Request $request, array $params) => $schedule()->reschedule($request, $params),
         RouteAccess::permission(Permission::ScheduleManage),
     );
     $router->post(
         '/schedule/{reference}/cancel',
-        static fn (Request $request, array $params) => $schedule->cancel($request, $params),
+        static fn (Request $request, array $params) => $schedule()->cancel($request, $params),
         RouteAccess::permission(Permission::BookingsManage),
     );
 
-    $appointments = new AppointmentController(
+    $appointments = static fn (): AppointmentController => new AppointmentController(
         $app->view(),
         $app->gate(),
         $app->appointments(),
@@ -603,17 +603,17 @@ return static function (Application $app): void {
     // *record* is asked per kind inside the page and again in the command.
     $router->get(
         '/appointments',
-        static fn (Request $request) => $appointments->index($request),
+        static fn (Request $request) => $appointments()->index($request),
         RouteAccess::permission(Permission::ScheduleManage),
     );
     $router->get(
         '/appointments/{reference}',
-        static fn (Request $request, array $params) => $appointments->show($request, $params),
+        static fn (Request $request, array $params) => $appointments()->show($request, $params),
         RouteAccess::permission(Permission::ScheduleManage),
     );
     $router->post(
         '/appointments/{reference}/milestones',
-        static fn (Request $request, array $params) => $appointments->recordMilestone($request, $params),
+        static fn (Request $request, array $params) => $appointments()->recordMilestone($request, $params),
         RouteAccess::permission(Permission::ScheduleManage),
     );
     $referrals = static fn (): ReferralController => new ReferralController(
@@ -640,7 +640,7 @@ return static function (Application $app): void {
     // purpose: the permission admits the page, and `ReferralAccessPolicy` decides
     // the rows, so a physician reading a colleague's referral would take a change
     // to the profile on the row and not a guessed URL.
-    $myReferrals = new MyReferralsController(
+    $myReferrals = static fn (): MyReferralsController => new MyReferralsController(
         $app->view(),
         $app->auth(),
         $app->gate(),
@@ -651,7 +651,7 @@ return static function (Application $app): void {
 
     $router->get(
         '/my-referrals',
-        static fn (Request $request) => $myReferrals->index($request),
+        static fn (Request $request) => $myReferrals()->index($request),
         RouteAccess::permission(Permission::ReferralReadOwn),
     );
 
@@ -743,7 +743,7 @@ return static function (Application $app): void {
         RouteAccess::permission(Permission::ReferralTriage),
     );
 
-    $review = new ReviewController(
+    $review = static fn (): ReviewController => new ReviewController(
         $app->view(),
         $app->gate(),
         $app->recordClinicalDecision(),
@@ -755,20 +755,20 @@ return static function (Application $app): void {
 
     $router->get(
         '/review',
-        static fn (Request $request) => $review->index($request),
+        static fn (Request $request) => $review()->index($request),
         RouteAccess::permission(Permission::ClinicalReview),
     );
     $router->get(
         '/review/{reference}',
-        static fn (Request $request, array $params) => $review->show($request, $params),
+        static fn (Request $request, array $params) => $review()->show($request, $params),
         RouteAccess::permission(Permission::ClinicalReview),
     );
     $router->post(
         '/referrals/{reference}/decision',
-        static fn (Request $request, array $params) => $review->decide($request, $params),
+        static fn (Request $request, array $params) => $review()->decide($request, $params),
         RouteAccess::permission(Permission::ClinicalApprove),
     );
-    $urgent = new UrgentController(
+    $urgent = static fn (): UrgentController => new UrgentController(
         $app->view(),
         $app->gate(),
         $app->urgentCases(),
@@ -792,22 +792,22 @@ return static function (Application $app): void {
     // The board behind these routes is the staff surface, so it lives elsewhere.
     $router->get(
         '/urgent-cases',
-        static fn (Request $request) => $urgent->index($request),
+        static fn (Request $request) => $urgent()->index($request),
         RouteAccess::permission(Permission::UrgentAcknowledge),
     );
     $router->get(
         '/urgent-cases/new',
-        static fn (Request $request) => $urgent->create($request),
+        static fn (Request $request) => $urgent()->create($request),
         RouteAccess::permission(Permission::ReferralSubmit),
     );
     $router->post(
         '/urgent-cases',
-        static fn (Request $request) => $urgent->store($request),
+        static fn (Request $request) => $urgent()->store($request),
         RouteAccess::permission(Permission::ReferralSubmit),
     );
     $router->get(
         '/urgent-cases/{reference}',
-        static fn (Request $request, array $params) => $urgent->show($request, $params),
+        static fn (Request $request, array $params) => $urgent()->show($request, $params),
         RouteAccess::permission(Permission::UrgentAcknowledge),
     );
     // Acknowledgement is the one act WF-05 wants available to whoever is at the
@@ -815,27 +815,27 @@ return static function (Application $app): void {
     // that the coordination table does not name.
     $router->post(
         '/urgent-cases/{reference}/acknowledge',
-        static fn (Request $request, array $params) => $urgent->acknowledge($request, $params),
+        static fn (Request $request, array $params) => $urgent()->acknowledge($request, $params),
         RouteAccess::permission(Permission::UrgentAcknowledge),
     );
     $router->post(
         '/urgent-cases/{reference}/contact',
-        static fn (Request $request, array $params) => $urgent->contact($request, $params),
+        static fn (Request $request, array $params) => $urgent()->contact($request, $params),
         RouteAccess::permission(Permission::UrgentAcknowledge),
     );
     $router->post(
         '/urgent-cases/{reference}/escalate',
-        static fn (Request $request, array $params) => $urgent->escalate($request, $params),
+        static fn (Request $request, array $params) => $urgent()->escalate($request, $params),
         RouteAccess::permission(Permission::UrgentCoordinate),
     );
     $router->post(
         '/urgent-cases/{reference}/close',
-        static fn (Request $request, array $params) => $urgent->close($request, $params),
+        static fn (Request $request, array $params) => $urgent()->close($request, $params),
         RouteAccess::permission(Permission::UrgentCoordinate),
     );
     $router->post(
         '/urgent-cases/{reference}/decision',
-        static fn (Request $request, array $params) => $urgent->decide($request, $params),
+        static fn (Request $request, array $params) => $urgent()->decide($request, $params),
         RouteAccess::permission(Permission::UrgentCoordinate),
     );
     // The operational axis: whether the receiving team is engaged, and whether
@@ -844,16 +844,16 @@ return static function (Application $app): void {
     // case could never reach a state where a decision is recordable.
     $router->post(
         '/urgent-cases/{reference}/review',
-        static fn (Request $request, array $params) => $urgent->openReview($request, $params),
+        static fn (Request $request, array $params) => $urgent()->openReview($request, $params),
         RouteAccess::permission(Permission::ClinicalReview),
     );
     $router->post(
         '/urgent-cases/{reference}/coordination',
-        static fn (Request $request, array $params) => $urgent->coordinate($request, $params),
+        static fn (Request $request, array $params) => $urgent()->coordinate($request, $params),
         RouteAccess::permission(Permission::UrgentCoordinate),
     );
 
-    $documents = new DocumentController(
+    $documents = static fn (): DocumentController => new DocumentController(
         $app->view(),
         $app->gate(),
         $app->logger(),
@@ -865,27 +865,27 @@ return static function (Application $app): void {
 
     $router->get(
         '/referrals/{reference}/documents',
-        static fn (Request $request, array $params) => $documents->index($request, $params),
+        static fn (Request $request, array $params) => $documents()->index($request, $params),
         RouteAccess::permission(Permission::DocumentReadMetadata),
     );
     $router->post(
         '/referrals/{reference}/documents',
-        static fn (Request $request, array $params) => $documents->store($request, $params),
+        static fn (Request $request, array $params) => $documents()->store($request, $params),
         RouteAccess::permission(Permission::DocumentUpload),
     );
     $router->post(
         '/referrals/{reference}/status-link',
-        static fn (Request $request, array $params) => $documents->issueLink($request, $params),
+        static fn (Request $request, array $params) => $documents()->issueLink($request, $params),
         RouteAccess::permission(Permission::ReferralTriage),
     );
     $router->get(
         '/documents/{ref}/download',
-        static fn (Request $request, array $params) => $documents->download($request, $params),
+        static fn (Request $request, array $params) => $documents()->download($request, $params),
         RouteAccess::permission(Permission::DocumentDownload),
     );
     $router->post(
         '/documents/{ref}/review',
-        static fn (Request $request, array $params) => $documents->review($request, $params),
+        static fn (Request $request, array $params) => $documents()->review($request, $params),
         RouteAccess::permission(Permission::DocumentQuarantineManage),
     );
 
@@ -894,14 +894,14 @@ return static function (Application $app): void {
     // link that survives being forwarded is a leaked link.
     $router->get(
         '/r/{token}',
-        static fn (Request $request, array $params) => $documents->showStatus($request, $params),
+        static fn (Request $request, array $params) => $documents()->showStatus($request, $params),
         RouteAccess::public('single-use status link; possession of the token is the credential'),
     );
 
-    $health = new HealthController($app);
+    $health = static fn (): HealthController => new HealthController($app);
     $router->get(
         '/healthz',
-        static fn (Request $request) => $health($request),
+        static fn (Request $request) => ($health())($request),
         RouteAccess::public('liveness probe for the host'),
     );
 };
