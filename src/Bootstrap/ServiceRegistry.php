@@ -60,9 +60,7 @@ use App\Domain\DocumentAccessService;
 use App\Domain\TrackingTokenRepository;
 use App\Domain\UploadReferralDocument;
 use App\Domain\VerifyPhysician;
-use App\Domain\CompleteProcedureSession;
 use App\Domain\EscalateUrgentCase;
-use App\Domain\RecordPatientArrival;
 use App\Domain\RecordUrgentContactAttempt;
 use App\Domain\RecordUrgentDecision;
 use App\Domain\PhysicianProfileRepository;
@@ -294,10 +292,6 @@ final class ServiceRegistry
     private ?ProcedureMilestoneRepository $procedureMilestones = null;
 
     private ?RecordProcedureMilestone $recordProcedureMilestone = null;
-
-    private ?RecordPatientArrival $recordArrival = null;
-
-    private ?CompleteProcedureSession $completeSession = null;
 
     private ?RecordUrgentContactAttempt $recordUrgentContact = null;
 
@@ -812,16 +806,6 @@ final class ServiceRegistry
             $this->transaction(),
             $this->auditTrail(),
         );
-    }
-
-    public function recordPatientArrival(): RecordPatientArrival
-    {
-        return $this->recordArrival ??= new RecordPatientArrival($this->appointments());
-    }
-
-    public function completeProcedureSession(): CompleteProcedureSession
-    {
-        return $this->completeSession ??= new CompleteProcedureSession($this->appointments());
     }
 
     public function recordUrgentContactAttempt(): RecordUrgentContactAttempt

@@ -60,9 +60,7 @@ use App\Domain\DocumentAccessService;
 use App\Domain\TrackingTokenRepository;
 use App\Domain\UploadReferralDocument;
 use App\Domain\VerifyPhysician;
-use App\Domain\CompleteProcedureSession;
 use App\Domain\EscalateUrgentCase;
-use App\Domain\RecordPatientArrival;
 use App\Domain\RecordUrgentContactAttempt;
 use App\Domain\RecordUrgentDecision;
 use App\Domain\PhysicianProfileRepository;
@@ -559,16 +557,6 @@ final class Application implements
     public function recordProcedureMilestone(): RecordProcedureMilestone
     {
         return $this->registry->recordProcedureMilestone();
-    }
-
-    public function recordPatientArrival(): RecordPatientArrival
-    {
-        return $this->registry->recordPatientArrival();
-    }
-
-    public function completeProcedureSession(): CompleteProcedureSession
-    {
-        return $this->registry->completeProcedureSession();
     }
 
     public function recordUrgentContactAttempt(): RecordUrgentContactAttempt
