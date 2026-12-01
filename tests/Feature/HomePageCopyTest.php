@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Tests\Unit;
+namespace Tests\Feature;
 
 use App\Bootstrap\Application;
 use App\Http\Request;
@@ -17,9 +17,20 @@ use PHPUnit\Framework\TestCase;
  * appointment reads like good marketing to whoever writes it next, and nothing about it looks wrong
  * in a diff.
  *
- * The page is rendered through the real composition root and needs no database, the same way
- * `PublicFunnelTest` does it: this page has to serve before MySQL is provisioned, and a copy test
- * that skipped in that state would be a copy test that never ran on a fresh host.
+ * The page is rendered through the real composition root, which means it needs a database — so this
+ * lives in the Feature suite, where one is provided.
+ *
+ * It was in `tests/Unit` on the stated premise that the page "needs no database … has to serve before
+ * MySQL is provisioned". That premise is false and worth recording rather than deleting: `boot()`
+ * builds the route table, `routes/web.php` constructs `HomeController` with `$app->auth()`, and
+ * resolving `Auth` opens a connection. Without MySQL this test did not skip — it failed with a
+ * `PDOException`, which made the fast suite red on any host that had not provisioned a database.
+ *
+ * The availability property the old comment wanted is real and still missing: the landing page
+ * should render before the database exists, and `/healthz` should be able to answer while the
+ * database is down. It cannot, because boot is eager. That is recorded as TD-AVAIL-01 and needs a
+ * lazy route table, which is a separate change from a copy assertion. When it lands, this test can
+ * move back to `tests/Unit` and the premise will finally be true.
  */
 final class HomePageCopyTest extends TestCase
 {
