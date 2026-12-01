@@ -223,10 +223,10 @@ final class PolicySourceTest extends TestCase
     {
         $source = new ContentSource();
 
-        // On 30 November 2026 the owner put all three pages on one approval date. They are no longer
-        // allowed to drift apart, so the per-key map is empty rather than carrying a privacy exception.
-        $approvedOn = [];
-
+        // On 30 November 2026 the owner put all three pages on one approval date, so there is one
+        // date and no per-key exception. The former per-page map is gone rather than left empty:
+        // an empty map reads as "a page could still differ here", which is the property the
+        // 30 November decision removed. Restoring an exception means restoring the map deliberately.
         foreach (self::pages() as $page) {
             $draft = $source->toDraft($page, '2026-11-25 20:00:00');
             $key = self::header($page, 'key');
@@ -234,7 +234,7 @@ final class PolicySourceTest extends TestCase
             self::assertNull($draft->clinicalReviewer, $key . ' names a clinical reviewer.');
             self::assertSame(self::APPROVER, $draft->approver, $key . ' names the wrong approver.');
             self::assertSame(
-                $approvedOn[$key] ?? self::APPROVED_ON,
+                self::APPROVED_ON,
                 $draft->approvedOn,
                 $key . ' carries the wrong approval date.',
             );
