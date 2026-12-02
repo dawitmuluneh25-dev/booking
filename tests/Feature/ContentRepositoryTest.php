@@ -175,10 +175,16 @@ final class ContentRepositoryTest extends TestCase
      * no longer demands a clinical reviewer of a `policy.%` row. This test goes straight at the
      * table, because the rows that matter are the ones written by a future script that never asked
      * the command for permission.
+     *
+     * The key is `policy.fixture-notice`, never `policy.privacy`. `importDraft()` returns the id of
+     * an existing row rather than inserting a second one, so a fixture built on a key that is also
+     * live hands `tearDown()` the id of the real page — which it then deletes. That is how the live
+     * privacy notice disappeared once already. The `policy.` prefix is load-bearing: it is what
+     * migration 0045 keys the clinical-reviewer exemption off, so the assertion needs it.
      */
     public function testTheSchemaPublishesAPolicyPageWithoutAClinicalReviewer(): void
     {
-        $id = $this->import(ContentFactory::content('policy.privacy', ['clinicalReviewer' => null]));
+        $id = $this->import(ContentFactory::content('policy.fixture-notice', ['clinicalReviewer' => null]));
 
         $this->pdo()->exec(
             "UPDATE published_content
@@ -200,7 +206,7 @@ final class ContentRepositoryTest extends TestCase
      */
     public function testTheSchemaStillRefusesAPolicyPageWithNoApprover(): void
     {
-        $id = $this->import(ContentFactory::content('policy.privacy', [
+        $id = $this->import(ContentFactory::content('policy.fixture-notice', [
             'clinicalReviewer' => null,
             'approver' => null,
             'approvedOn' => null,

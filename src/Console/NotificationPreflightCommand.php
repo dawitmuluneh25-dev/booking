@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console;
 
 use App\Bootstrap\Config;
+use App\Notifications\DeliveryReadiness;
 use App\Notifications\NotificationSettings;
 
 /**
@@ -14,6 +15,13 @@ use App\Notifications\NotificationSettings;
  * cannot report a rule the factory does not apply. Only the fields the chosen driver actually reads
  * are printed: showing a Brevo key on an http deployment invites an operator to paste one and
  * conclude the path is configured, and the reverse wastes a check on four empty variables.
+ *
+ * The log driver never passes, in any environment. `DeliveryReadiness` permits it outside production
+ * because the factory must keep working on a laptop, but this command is asked "can this host put a
+ * message in front of a person?" and a file cannot. Until 2 December 2026 it answered a different
+ * question — "is the configured path internally consistent?" — and returned exit 0 while printing
+ * that nothing reached anybody. A release check that certifies a transport which drops messages is
+ * worse than no check, because it is the thing being relied on.
  */
 final class NotificationPreflightCommand implements Command
 {
@@ -52,18 +60,31 @@ final class NotificationPreflightCommand implements Command
             );
         }
 
+        // The log driver is ready in the only sense `DeliveryReadiness` claims — the path is
+        // consistent — and not ready in the one this command is asked about. It is checked here
+        // rather than in `DeliveryReadiness` so the factory keeps working on a laptop, where
+        // writing to a file is the correct behaviour.
+        $deliversNothing = $driver === DeliveryReadiness::DRIVER_LOG;
+
         echo PHP_EOL;
 
-        if ($readiness['ok']) {
-            echo 'READY: messages will be handed to the driver.' . PHP_EOL;
-        } else {
+        if (!$readiness['ok']) {
             echo 'NOT READY: ' . $readiness['reason'] . PHP_EOL;
+        } elseif ($deliversNothing) {
+            echo 'NOT READY: NOTIFY_DRIVER=log writes each message to var/logs/notifications.log and'
+                . ' hands it to nobody. Preflight asks whether this host can deliver to a person, so'
+                . ' the log driver does not pass here even outside production. Set NOTIFY_DRIVER=http'
+                . ' (or brevo) and supply its credentials.' . PHP_EOL;
+        } else {
+            echo 'READY: messages will be handed to the driver.' . PHP_EOL;
         }
 
-        foreach ($readiness['warnings'] as $warning) {
+        // The log warning said the same thing the paragraph above now says; printing both would
+        // read as two findings rather than one.
+        foreach ($deliversNothing ? [] : $readiness['warnings'] as $warning) {
             echo 'warning: ' . $warning . PHP_EOL;
         }
 
-        return $readiness['ok'] ? 0 : 1;
+        return $readiness['ok'] && !$deliversNothing ? 0 : 1;
     }
 }

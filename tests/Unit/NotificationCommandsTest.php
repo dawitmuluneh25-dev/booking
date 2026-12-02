@@ -102,6 +102,31 @@ final class NotificationCommandsTest extends TestCase
         self::assertStringContainsString('NOT READY', $output);
     }
 
+    /**
+     * …and outside production, where `DeliveryReadiness` deliberately allows it.
+     *
+     * That allowance is right for the transport factory — a laptop writing to a file is correct
+     * behaviour — and wrong for this command. An operator runs preflight to find out whether
+     * patients are being reached. It used to exit 0 in exactly this state while printing that
+     * nothing arrived anywhere, which is how the release check came to certify a transport that
+     * drops messages.
+     */
+    public function testTheLogDriverIsNotReadyOutsideProductionEither(): void
+    {
+        $this->setEnv('APP_ENV', 'local');
+        $this->setEnv('NOTIFY_DRIVER', 'log');
+
+        [$code, $output] = $this->invoke($this->preflight());
+
+        self::assertSame(1, $code, 'The log driver delivers to nobody in any environment.');
+        self::assertStringContainsString('NOT READY', $output);
+        self::assertStringNotContainsString(
+            'READY: messages will be handed to the driver.',
+            $output,
+            'No environment may report the log driver as handing messages to a driver.',
+        );
+    }
+
     public function testOnlyTheChosenDriversFieldsArePrinted(): void
     {
         $this->setEnv('APP_ENV', 'local');
