@@ -56,6 +56,9 @@ final class DemoSeedTest extends TestCase
 
     private static string $unavailableReason = '';
 
+    /** What `DB_NAME` held before this class exported the scratch schema. */
+    private static string|false $originalDbName = false;
+
     public static function setUpBeforeClass(): void
     {
         self::$root = dirname(__DIR__, 2);
@@ -81,6 +84,17 @@ final class DemoSeedTest extends TestCase
         // Loaded before boot, and boot's own load is a no-op because the scratch root
         // deliberately has no `.env`. Booting first would open the connection while
         // registering routes — against the developer's own database.
+        //
+        // The copy is not sufficient on its own. `Env::get()` lets a real environment variable win
+        // over the parsed file — that is what lets `phpunit.xml` point the whole suite at its own
+        // schema (TD-EVID-01) — so the scratch value has to reach the process environment too.
+        // Without this the application boots against the suite's schema, and these tests seed
+        // beside other tests' fixtures instead of a schema built from nothing, which is the one
+        // arrangement in which the claim under test means anything.
+        self::$originalDbName = getenv('DB_NAME');
+        putenv('DB_NAME=' . self::SCRATCH_DATABASE);
+        $_ENV['DB_NAME'] = self::SCRATCH_DATABASE;
+
         \App\Bootstrap\Env::load(self::$scratchEnv);
 
         self::$application = Application::boot(self::$scratchRoot);
@@ -112,6 +126,15 @@ final class DemoSeedTest extends TestCase
         // developer's own settings back so later test classes are unaffected.
         \App\Bootstrap\Env::load(self::$root . '/.env');
 
+        // `Env::get()` reads the process environment first, so reloading the file is not enough —
+        // the exported scratch name has to come back out or every later test class would inherit it.
+        if (self::$originalDbName === false) {
+            putenv('DB_NAME');
+        } else {
+            putenv('DB_NAME=' . self::$originalDbName);
+        }
+
+        self::$originalDbName = false;
         self::$application = null;
         self::$pdo = null;
         self::$available = false;

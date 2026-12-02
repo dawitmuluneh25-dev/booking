@@ -20,6 +20,24 @@
          defaultTimeLimit="30"
          timeoutForMediumTests="60"
          timeoutForLargeTests="180">
+    <!--
+        TD-EVID-01. The suite used to run against the database named in `.env` — the same one that
+        holds the release-gate evidence — so a test's `tearDown()` was deleting live policy content
+        and nulling live operational appointments. `ContentRepositoryTest` deleted the privacy
+        notice; `OperationalAppointmentRepositoryTest` emptied all five coverage rows. Both were
+        then reported as unsettled owner decisions.
+
+        `Env::get()` prefers a real environment variable over the parsed file, which is what makes
+        this one line sufficient: PHPUnit exports DB_NAME before any test boots `Config`, so every
+        connection in the suite names this schema instead. Provisioned by `.tools/bootstrap.sql`
+        (CREATE DATABASE booking_app_test, GRANT ALL to booking_app).
+
+        Do not delete this to "make the tests use the real data". The evidence staying readable is
+        the point; a suite that writes to it cannot be trusted to report on it.
+    -->
+    <php>
+        <env name="DB_NAME" value="booking_app_test"/>
+    </php>
     <testsuites>
         <testsuite name="Unit">
             <directory>tests/Unit</directory>

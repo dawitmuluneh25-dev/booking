@@ -47,9 +47,9 @@ enum ProcedureMilestone: string
      * Who may record it.
      *
      * Arrival is a desk fact and follows the desk permission that already governs
-     * checking a patient in (`RecordPatientArrival`). Everything else is a
-     * procedure-day act and follows the coordination permission — reception may
-     * see the day, but "the procedure started" is not a sentence reception writes.
+     * checking a patient in. Everything else is a procedure-day act and follows
+     * the coordination permission — reception may see the day, but "the procedure
+     * started" is not a sentence reception writes.
      *
      * The administrator holds neither: Decision 5 leaves the administrator
      * technical authority only.
