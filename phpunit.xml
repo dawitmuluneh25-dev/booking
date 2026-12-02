@@ -51,8 +51,13 @@
         run. CI measures it in its own job and compares the result with tests/coverage-floor.txt.
 
         The floor is a ratchet. Raising it is an ordinary commit; lowering it needs a reason in the
-        message, because a number that can be relaxed quietly is not a gate. It was set to 73.86%
-        — 11,083 of 15,006 statements across src/ — on 2026-11-28, the first run that measured it.
+        message, because a number that can be relaxed quietly is not a gate. It was first set to
+        73.86% — 11,083 of 15,006 statements across src/ — on 2026-11-28, the first run that
+        measured it, and raised to 75.89% on 2026-12-01 after the suite stopped writing to the
+        evidence database and started covering the composition root: 12,000 of 15,813 statements
+        (75.886928%, CI run 46802647884). Both sides are rounded to two decimals before the
+        comparison, so 75.89 is the honest floor for a measurement of 75.886928 — not a rounded-up
+        claim that the code is better than it is.
 
         The <source> element below is what makes any of that mean something: without it PHPUnit has
         nothing to count, and a report claiming 0% looks like a catastrophe rather than a
