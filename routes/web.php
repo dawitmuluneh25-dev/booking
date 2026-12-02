@@ -174,7 +174,11 @@ return static function (Application $app): void {
         $app->gate(),
     );
 
-    $router->get('/', static fn (Request $request) => $home()->index($request), RouteAccess::public('public home page'));
+    $router->get(
+        '/',
+        static fn (Request $request) => $home()->index($request),
+        RouteAccess::public('public home page'),
+    );
 
     $services = static fn (): ServiceController => new ServiceController($app->view(), $app->auth(), $app->content());
 

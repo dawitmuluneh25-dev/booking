@@ -98,6 +98,17 @@ jobs:
       - name: Apply migrations
         run: php bin/console migrate
 
+      # TD-EVID-01. `phpunit.xml` points the suite at its own schema, so that no environment — CI
+      # included — runs tests against the database holding release-gate evidence. That schema has
+      # to exist and be migrated before the suite runs. It is deliberately not
+      # `booking_app_migration_test`, which the seed and migration tests rebuild from nothing and
+      # would therefore drop tables out from under every other test.
+      - name: Provision and migrate the suite's schema
+        run: |
+          mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot \
+            -e 'CREATE DATABASE IF NOT EXISTS booking_app_test CHARACTER SET utf8mb4'
+          DB_NAME=booking_app_test php bin/console migrate
+
       - name: Assert every migration is applied and its checksum matches
         run: |
           php bin/console migrate:status | awk '
@@ -107,13 +118,28 @@ jobs:
             }
             END { exit bad }'
 
-      # The runtime has no third-party dependencies, so the first command is a fast no-op today and
-      # a real check the day one is added. The second is the one that can actually fail: the dev
-      # toolchain is where a compromised package would arrive, and `composer audit` reads the
-      # advisory database rather than a hand-maintained list. `--locked` audits what composer.lock
-      # pins, so the answer describes what is installed here and not what a fresh install might pick.
+      # The runtime has no third-party dependencies, and `composer audit --no-dev` treats that as an
+      # error rather than as an empty result: it exits 1 with "No installed packages found". The
+      # first step therefore guards on the package list instead of assuming the audit is a no-op,
+      # which is what it was assumed to be — and the assumption is what kept this job red while
+      # hiding the three steps below it.
+      #
+      # The second is the one that can actually fail today: the dev toolchain is where a compromised
+      # package would arrive, and `composer audit` reads the advisory database rather than a
+      # hand-maintained list. `--locked` audits what composer.lock pins, so the answer describes
+      # what is installed here and not what a fresh install might pick.
       - name: Audit runtime dependencies
-        run: composer audit --locked --no-dev --format=summary
+        run: |
+          # The package list is captured first so that a composer failure — a missing or unreadable
+          # composer.lock — fails the step. Piping straight into grep would turn that failure into
+          # empty output, which reads the same as "no packages" and would pass silently.
+          packages=$(composer show --locked --no-dev --name-only) || exit 1
+
+          if [ -n "$packages" ]; then
+            composer audit --locked --no-dev --format=summary
+          else
+            echo 'No third-party runtime packages are pinned, so there is nothing to audit.'
+          fi
 
       - name: Audit the dev toolchain
         run: composer audit --locked --format=summary
@@ -210,6 +236,17 @@ jobs:
       - name: Apply migrations
         run: php bin/console migrate
 
+      # TD-EVID-01. `phpunit.xml` points the suite at its own schema, so that no environment — CI
+      # included — runs tests against the database holding release-gate evidence. That schema has
+      # to exist and be migrated before the suite runs. It is deliberately not
+      # `booking_app_migration_test`, which the seed and migration tests rebuild from nothing and
+      # would therefore drop tables out from under every other test.
+      - name: Provision and migrate the suite's schema
+        run: |
+          mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot \
+            -e 'CREATE DATABASE IF NOT EXISTS booking_app_test CHARACTER SET utf8mb4'
+          DB_NAME=booking_app_test php bin/console migrate
+
       - name: Assert every migration is applied and its checksum matches
         run: |
           php bin/console migrate:status | awk '
@@ -291,6 +328,14 @@ jobs:
 
       - name: Apply migrations
         run: php bin/console migrate
+
+      # Same schema as the other two jobs: the suite runs against its own database, never against
+      # the one the release gates read.
+      - name: Provision and migrate the suite's schema
+        run: |
+          mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot \
+            -e 'CREATE DATABASE IF NOT EXISTS booking_app_test CHARACTER SET utf8mb4'
+          DB_NAME=booking_app_test php bin/console migrate
 
       # The same run the quality gate makes, plus a clover report. `--do-not-cache-result`
       # because a CI runner starts cold: the cache would only be written and thrown away.
