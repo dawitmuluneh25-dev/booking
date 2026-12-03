@@ -29,8 +29,10 @@
 
         `Env::get()` prefers a real environment variable over the parsed file, which is what makes
         this one line sufficient: PHPUnit exports DB_NAME before any test boots `Config`, so every
-        connection in the suite names this schema instead. Provisioned by `.tools/bootstrap.sql`
-        (CREATE DATABASE booking_app_test, GRANT ALL to booking_app).
+        connection in the suite names this schema instead. Created by
+        `php bin/console db:provision-test-schemas`, which is also where this name lives as a
+        constant — `SuiteSchemaProvisioningTest` fails if the two ever disagree, because this file
+        cannot reference a PHP constant and the name therefore exists twice.
 
         Do not delete this to "make the tests use the real data". The evidence staying readable is
         the point; a suite that writes to it cannot be trusted to report on it.

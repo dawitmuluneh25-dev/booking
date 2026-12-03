@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Bootstrap\Config;
 use App\Bootstrap\Env;
+use App\Console\ProvisionTestSchemaCommand;
 use App\Database\Connection;
 use App\Database\Migrator;
 use App\Domain\Priority;
@@ -34,7 +35,8 @@ use Throwable;
 #[Medium]
 final class MigrationIntegrityTest extends TestCase
 {
-    private const SCRATCH_DATABASE = 'booking_app_migration_test';
+    /** Named once: `db:provision-test-schemas` is what creates it, so both must move together. */
+    private const SCRATCH_DATABASE = ProvisionTestSchemaCommand::SCRATCH_DATABASE;
 
     private const CORE_TABLES = [
         'appointment_resources',
@@ -130,10 +132,10 @@ final class MigrationIntegrityTest extends TestCase
     /**
      * Opens the scratch schema, creating it if the account is allowed to.
      *
-     * Runtime credentials are deliberately unprivileged, so a developer needs to
-     * provision the schema once with `.tools/bootstrap.sql`. When it is missing
-     * and cannot be created the test skips with the reason rather than failing,
-     * because the unit suite must run on a host with no database at all.
+     * Runtime credentials may be deliberately unprivileged, so a developer provisions the
+     * schema once with `php bin/console db:provision-test-schemas`. When it is missing and
+     * cannot be created the test skips with the reason rather than failing, because the unit
+     * suite must run on a host with no database at all.
      *
      * @param array{
      *     host: string, port: int, database: string,
@@ -164,8 +166,8 @@ final class MigrationIntegrityTest extends TestCase
         } catch (PDOException | RuntimeException $exception) {
             self::markTestSkipped(
                 'The scratch schema ' . self::SCRATCH_DATABASE . ' does not exist and cannot be '
-                . 'created: ' . $exception->getMessage() . '. Provision it once with the GRANT in '
-                . '.tools/bootstrap.sql.'
+                . 'created: ' . $exception->getMessage() . '. Provision it once with '
+                . 'php bin/console db:provision-test-schemas.'
             );
         }
 

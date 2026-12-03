@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Bootstrap\Application;
+use App\Console\ProvisionTestSchemaCommand;
 use App\Database\Connection;
 use App\Database\DemoSeedGuard;
 use App\Database\DemoSeedRefused;
@@ -36,8 +37,11 @@ final class DemoSeedTest extends TestCase
 {
     use ReleasesDatabase;
 
-    /** Provisioned with full privileges by `.tools/bootstrap.sql`. */
-    private const SCRATCH_DATABASE = 'booking_app_migration_test';
+    /**
+     * Provisioned by `db:provision-test-schemas`, and named once here rather than twice: the
+     * command is what creates it on a fresh clone, so a rename has to reach both.
+     */
+    private const SCRATCH_DATABASE = ProvisionTestSchemaCommand::SCRATCH_DATABASE;
 
     private const PASSWORD = 'demo-password-123';
 

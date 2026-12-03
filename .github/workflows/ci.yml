@@ -82,32 +82,28 @@ jobs:
           echo "MySQL did not become reachable." >&2
           exit 1
 
-      # DemoSeedTest and MigrationIntegrityTest build their own tables in this scratch
-      # schema, because a migration or a seed proven on a ready-made database proves
-      # nothing. Until now the schema was provisioned only by the developer-local
-      # `.tools/bootstrap.sql`, which CI never ran, so every DemoSeedTest test skipped and
-      # `--fail-on-skipped` turned that into a red build.
+      # The suite needs two schemas that it must not share with the database holding gate evidence
+      # (TD-EVID-01): its own, named in `phpunit.xml`, and a scratch schema the seed and migration
+      # tests drop and rebuild from nothing. `DemoSeedTest` and `MigrationIntegrityTest` build their
+      # tables in the scratch schema because a migration or a seed proven on a ready-made database
+      # proves nothing; here they were provisioned only by the developer-local `.tools/bootstrap.sql`,
+      # which CI never ran and which is deliberately not in version control. Every DemoSeedTest test
+      # skipped and `--fail-on-skipped` turned that into a red build.
       #
-      # No COLLATE on purpose: `.tools/bootstrap.sql` pins utf8mb4_0900_ai_ci, which exists
-      # on MySQL 8 and not on MariaDB 10.11. The server default is correct for both.
-      - name: Provision the scratch schema
-        run: |
-          mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot \
-            -e 'CREATE DATABASE IF NOT EXISTS booking_app_migration_test CHARACTER SET utf8mb4'
+      # One command now creates both, and it is the same command a fresh clone runs. It was carried
+      # as two copies of `CREATE DATABASE` per job before, in three jobs — six statements that had to
+      # stay in step with `phpunit.xml` by hand.
+      - name: Provision the schemas the suite needs
+        run: php bin/console db:provision-test-schemas
 
       - name: Apply migrations
         run: php bin/console migrate
 
-      # TD-EVID-01. `phpunit.xml` points the suite at its own schema, so that no environment — CI
-      # included — runs tests against the database holding release-gate evidence. That schema has
-      # to exist and be migrated before the suite runs. It is deliberately not
-      # `booking_app_migration_test`, which the seed and migration tests rebuild from nothing and
-      # would therefore drop tables out from under every other test.
-      - name: Provision and migrate the suite's schema
-        run: |
-          mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot \
-            -e 'CREATE DATABASE IF NOT EXISTS booking_app_test CHARACTER SET utf8mb4'
-          DB_NAME=booking_app_test php bin/console migrate
+      # The suite schema is deliberately not `booking_app_migration_test`, which the seed and
+      # migration tests rebuild from nothing and would therefore drop tables out from under every
+      # other test.
+      - name: Migrate the suite's schema
+        run: DB_NAME=booking_app_test php bin/console migrate
 
       - name: Assert every migration is applied and its checksum matches
         run: |
@@ -220,14 +216,14 @@ jobs:
           echo "MariaDB did not become reachable." >&2
           exit 1
 
-      # Same scratch schema as the MySQL job. Without it the seed and migration tests skip
-      # here too, and this job exists precisely to run them against the clinic's engine.
+      # Same two schemas as the MySQL job, through the same command. Without them the seed and
+      # migration tests skip here too, and this job exists precisely to run them against the
+      # clinic's engine.
       #
-      # No COLLATE on purpose: utf8mb4_0900_ai_ci does not exist on MariaDB.
-      - name: Provision the scratch schema
-        run: |
-          mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot \
-            -e 'CREATE DATABASE IF NOT EXISTS booking_app_migration_test CHARACTER SET utf8mb4'
+      # No COLLATE on purpose: `.tools/bootstrap.sql` pins utf8mb4_0900_ai_ci, which does not exist
+      # on MariaDB. The server default is correct for both engines, so the command omits it.
+      - name: Provision the schemas the suite needs
+        run: php bin/console db:provision-test-schemas
 
       - name: Record engine version
         run: |
@@ -237,15 +233,9 @@ jobs:
         run: php bin/console migrate
 
       # TD-EVID-01. `phpunit.xml` points the suite at its own schema, so that no environment — CI
-      # included — runs tests against the database holding release-gate evidence. That schema has
-      # to exist and be migrated before the suite runs. It is deliberately not
-      # `booking_app_migration_test`, which the seed and migration tests rebuild from nothing and
-      # would therefore drop tables out from under every other test.
-      - name: Provision and migrate the suite's schema
-        run: |
-          mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot \
-            -e 'CREATE DATABASE IF NOT EXISTS booking_app_test CHARACTER SET utf8mb4'
-          DB_NAME=booking_app_test php bin/console migrate
+      # included — runs tests against the database holding release-gate evidence.
+      - name: Migrate the suite's schema
+        run: DB_NAME=booking_app_test php bin/console migrate
 
       - name: Assert every migration is applied and its checksum matches
         run: |
@@ -321,21 +311,20 @@ jobs:
           echo "MySQL did not become reachable." >&2
           exit 1
 
-      - name: Provision the scratch schema
-        run: |
-          mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot \
-            -e 'CREATE DATABASE IF NOT EXISTS booking_app_migration_test CHARACTER SET utf8mb4'
+      # Same two schemas and the same command as the other two jobs. This job matters most for it:
+      # these tests are skipped, not failed, when the scratch schema is missing, and a skipped test in
+      # this workflow is a red build — so a provisioning drift here would have read as a coverage
+      # problem rather than as a missing database.
+      - name: Provision the schemas the suite needs
+        run: php bin/console db:provision-test-schemas
 
       - name: Apply migrations
         run: php bin/console migrate
 
       # Same schema as the other two jobs: the suite runs against its own database, never against
       # the one the release gates read.
-      - name: Provision and migrate the suite's schema
-        run: |
-          mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -proot \
-            -e 'CREATE DATABASE IF NOT EXISTS booking_app_test CHARACTER SET utf8mb4'
-          DB_NAME=booking_app_test php bin/console migrate
+      - name: Migrate the suite's schema
+        run: DB_NAME=booking_app_test php bin/console migrate
 
       # The same run the quality gate makes, plus a clover report. `--do-not-cache-result`
       # because a CI runner starts cold: the cache would only be written and thrown away.

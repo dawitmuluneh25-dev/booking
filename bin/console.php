@@ -40,6 +40,7 @@ use App\Console\NotificationDispatchCheckCommand;
 use App\Console\NotificationPreflightCommand;
 use App\Console\NotificationQueueHealthCommand;
 use App\Console\DemoSeedCommand;
+use App\Console\ProvisionTestSchemaCommand;
 use App\Console\RetentionPurgeCommand;
 use App\Console\WithdrawContentCommand;
 use App\Database\DemoSeedGuard;
@@ -82,6 +83,16 @@ if ($command === 'db:backup' && in_array('--key', $options, true)) {
 // after the configuration had been accepted would be useless on exactly the host that needs it.
 if ($command === 'config:check') {
     exit(configurationCheck($root));
+}
+
+// `db:provision-test-schemas` is answered before the application boots, for a third version of the
+// same reason: it creates the schema the test suite runs in, and booting connects to `DB_NAME`. On a
+// fresh clone that database is one of the things that may not exist yet, so a provisioning command
+// behind the boot would die on the only checkout that needs it.
+if ($command === 'db:provision-test-schemas') {
+    \App\Bootstrap\Env::load($root . '/.env');
+
+    exit((new ProvisionTestSchemaCommand(new Config($root)))->execute($options));
 }
 
 // `help` is answered before the application boots, for the same reason `config:check` is. Booting
@@ -289,6 +300,7 @@ function helpText(): string
         '  php bin/console help                This list',
         '  php bin/console config:check        Validate configuration before a boot',
         '  php bin/console db:backup --key     Print a new BACKUP_ENCRYPTION_KEY and exit',
+        '  php bin/console db:provision-test-schemas  Create the schemas the test suite needs',
         '',
         '  These boot the application and therefore need a database:',
         '  php bin/console doctor              Check runtime, configuration and database',

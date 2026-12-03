@@ -235,6 +235,19 @@ Open <http://127.0.0.1:8000>.
 
 ### Step 10 — Run the quality gates
 
+The suite does not run against the database from Step 5. It runs against its own schema, so that no
+test run can write to the database the release gates read their evidence from (TD-EVID-01). Create
+that schema once, and migrate it:
+
+```powershell
+php bin/console db:provision-test-schemas
+$env:DB_NAME='booking_app_test'; php bin/console migrate; Remove-Item Env:\DB_NAME
+```
+
+`phpunit.xml` sets `DB_NAME` for the suite itself, which is why the variable above is set only for
+the migration and cleared afterwards. Skip this and every Feature test fails on a missing database —
+loudly, rather than skipping, because a skipped test in CI fails the build anyway.
+
 ```powershell
 composer test     # PHPUnit
 composer stan     # PHPStan level 9
@@ -299,6 +312,7 @@ The full deployment procedure is a separate runbook; the shape is:
 | `php bin/console doctor` | Runtime/database/migration health |
 | `php bin/console migrate [--dry-run]` | Apply pending migrations |
 | `php bin/console migrate:status` | Show applied/pending + checksum drift |
+| `php bin/console db:provision-test-schemas` | Create the two schemas the suite needs; works before the database exists |
 | `php bin/console bookings:list` | Print the next 20 bookings |
 | `php bin/console booking:show <ref>` | Show one booking |
 | `php bin/console booking:confirm <ref>` | `requested → confirmed` |
