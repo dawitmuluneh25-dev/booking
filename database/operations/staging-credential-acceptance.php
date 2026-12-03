@@ -3,18 +3,22 @@
 /**
  * The staging credential acceptance required to run staging on a partial credential state.
  *
- * **This file ships unsigned on purpose.** `accepted_by` and `accepted_on` are null, so the record reads
- * `incomplete` and the gate keeps staging on the production rule. That is not an oversight and it is not
- * a placeholder to be filled by whoever needs the build to pass: a risk acceptance is a signature, and a
- * signature typed by engineering is the invented provenance this project has refused twice already
- * (D-07 on appointments, the retention record on periods).
+ * **This record is signed, and the signature is a human act.** It was accepted by Dawit Muluneh on
+ * 3 December 2026 and lapses on 3 March 2027. `accepted_by` and `accepted_on` are not fields engineering
+ * fills in on its own behalf: a risk acceptance is a signature, and a signature typed by the person who
+ * needs the build to pass is the invented provenance this project has refused twice already (D-07 on
+ * appointments, the retention record on periods).
  *
- * **To open staging, one person with the authority fills in exactly two fields and commits:**
+ * **The record shipped unsigned, and that is the state to return to if the acceptance lapses.** Null in
+ * both fields reads `incomplete`, and the gate puts staging back on the production rule — which is the
+ * correct answer for an acceptance nobody currently stands behind.
+ *
+ * **To re-sign after the review date, the same two fields and a commit:**
  *
  *     'accepted_by' => '<the person accepting, by name>',
  *     'accepted_on' => 'YYYY-MM-DD',
  *
- * and moves `review_by` forward if the window below has already passed. The commit is the provenance;
+ * with `review_by` moved past the new `accepted_on`. The commit is the provenance;
  * `git log -p database/operations/staging-credential-acceptance.php` is the audit trail. Nothing in
  * `bin/console release:gates` can write these fields, because a command that could mark its own
  * exception current would be the mechanism §3.3 forbids.
@@ -43,13 +47,16 @@ return [
     // which is what stops a copy of this file on a production host being read as approval there.
     'environment' => 'staging',
 
-    // Null until a person signs. See the header: this is the one thing engineering may not fill in.
-    'accepted_by' => null,
-    'accepted_on' => null,
+    // Signed 3 December 2026 by the holder of the gate's "Engineering / Owner" authority. Engineering
+    // may not fill these in on its own behalf; the commit carrying this change is the signature.
+    'accepted_by' => 'Dawit Muluneh',
+    'accepted_on' => '2026-12-03',
 
     // An acceptance without an end date is a decision to stop asking. The gate drops back to the
-    // production rule on the day after this date, without anyone having to remember.
-    'review_by' => '2027-01-31',
+    // production rule on the day after this date, without anyone having to remember. Ninety days from
+    // the acceptance date is the D-10 maximum rotation interval: staging may not sit on an unrotated
+    // credential for longer than production may.
+    'review_by' => '2027-03-03',
 
     // The gaps, enumerated — one key, one reason, no wildcard. A credential that appears in the register
     // after this list was written is not covered, and the gate says so rather than assuming consent.

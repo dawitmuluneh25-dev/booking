@@ -134,28 +134,36 @@ change is a red build rather than a discovery.
 
 ---
 
-## 6. State on 2 December 2026
+## 6. State on 3 December 2026
 
 | Case | State | Why |
 |---|---|---|
 | 0 adoption | **attempted on staging, reverted** — see §6.1 | no servable release exists yet on that host |
 | 1 corrupt artifact | runnable | stops before any credential or gate is consulted |
-| 2 migration fails | **blocked** | the gates step precedes `migrate`, so a staging deploy stops at case 4 first |
-| 3 good release + rollback | **blocked** | same reason: no release can be published while the staging acceptance is unsigned |
-| 4 unmet gates | runnable | this is what staging does today |
+| 2 migration fails | **runnable now** | the staging acceptance was signed on 3 December, so the gates step no longer stops the deploy first |
+| 3 good release + rollback | **runnable now** | same unblocking; needs a first real release to roll back *from* |
+| 4 unmet gates | **must be provoked deliberately** | staging passes all seven gates as of the signature, so this case no longer occurs on its own |
 
-**The dependency is deliberate and is not worked around.** Cases 2 and 3 need a deploy that reaches
-`migrate`, which needs `release:gates --target=staging` to be met, which needs
-`database/operations/staging-credential-acceptance.php` to be signed by the person accepting the
-remaining credential gaps. Engineering cannot sign it, and a rehearsal flag that skipped the gates
-would be exactly the bypass this item exists to disprove.
+**What the signature changed.** Cases 2 and 3 used to be blocked behind a deploy that reached `migrate`,
+which needed `release:gates --target=staging` to be met, which needed
+`database/operations/staging-credential-acceptance.php` to be signed. It is signed: Dawit Muluneh,
+3 December 2026, review by 3 March 2027. Engineering did not sign it and no rehearsal flag was added to
+skip the gates — a bypass would have disproved the one thing this item exists to show.
 
-So the order is: the owner signs the record → cases 2 and 3 run → R-06 has evidence → the gates
-conversation has the one input it was missing.
+Two consequences follow, and both are worth stating before the rehearsal rather than discovering in it:
+
+- **Case 4 inverted.** It used to be the free one — "this is what staging does today". It is now the only
+  case that requires contriving a failure, so it is the easiest to leave undone while the table still
+  reads as if it ran.
+- **Case 3 needs a rollback target.** A rollback restores the *previous* release. On a host with nothing
+  servable under `releases/`, the first green deploy has no predecessor, so case 3 becomes the second
+  deploy, not the first.
 
 The rehearsal also needs the staging basic-auth secret (`STAGING_AUTH_USER`/`STAGING_AUTH_PASS`),
-because `smoke` authenticates. The username is `staging`; the value is not in this repository and must
-come from the custodian, or be rotated as part of S1.
+because `smoke` authenticates and an unauthenticated probe reads the 401 the challenge returns, not the
+application's own status. The username is `staging`; the value is not in this repository and has not been
+supplied, so it must come from the custodian, or be rotated as part of S1. Without it, every smoke line
+after a deploy fails for the right reason and the wrong cause.
 
 ---
 

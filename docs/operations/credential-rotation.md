@@ -297,11 +297,25 @@ and each is refused:
 - **The D-08 recovery copy**, unless the record says in writing why staging needs none. It is not an entry
   in the register, so naming every credential does not name it.
 
-**It ships unsigned.** `accepted_by` and `accepted_on` are null in the committed file, so the record reads
-`incomplete` and staging stays on the production rule until a person fills in two fields and commits. That
-is deliberate: a risk acceptance is a signature, and a signature typed by engineering is the invented
-provenance D-07 forbids for appointments and the retention record forbids for periods. The commit is the
-provenance; `git log -p database/operations/staging-credential-acceptance.php` is the audit trail.
+**Signed 3 December 2026, lapses 3 March 2027.** The record was committed unsigned and stayed that way until
+a person with the gate's authority filled in two fields — which is the point: a risk acceptance is a
+signature, and a signature typed by engineering is the invented provenance D-07 forbids for appointments and
+the retention record forbids for periods. It now reads:
+
+| Field | Value | Why |
+|---|---|---|
+| `accepted_by` | Dawit Muluneh | The holder of the "Engineering / Owner" authority the gate names. Custody is a different question: the register names Bewnet for the hosting pair, and custody is not release-risk acceptance |
+| `accepted_on` | 2026-12-03 | The day the seven gaps were accepted, not the day the file was last touched |
+| `review_by` | 2027-03-03 | Ninety days after the acceptance — the D-10 maximum rotation interval, so staging may not sit on an unrotated credential for longer than production may |
+
+The commit is the provenance; `git log -p database/operations/staging-credential-acceptance.php` is the audit
+trail. If the acceptance lapses, the honest state is null in both signature fields rather than a re-dated
+record nobody re-read: an expired one already drops the gate back on its own, and re-signing is a decision,
+not a rebuild.
+
+One caveat learned on the day: `review_by` must be a real `YYYY-MM-DD` date **after** `accepted_on`. A date
+that does not exist (2026-11-31) and a window that closes before it opens are both refused as `incomplete`,
+because the parser rejects rolled-over dates rather than silently reading 31 November as 1 December.
 
 **The gaps it names today**, with the reasoning committed beside each one: the staging schema is seeded and
 holds no patient records (`DB_PASSWORD`), staging writes no retained archive (`BACKUP_ENCRYPTION_KEY`), the
