@@ -305,6 +305,58 @@ final class CredentialInventoryTest extends TestCase
     }
 
     /**
+     * "Unobservable" is a statement about the value, not a licence to ignore the date.
+     *
+     * This row used to return `unobservable` no matter what was recorded, so on the day the staging
+     * htpasswd was actually replaced the report still described a gap that had closed — the same defect
+     * as a gate that stays green after the thing it certified stopped being true, only pointed the other
+     * way. A hosted credential with a date on record now gets the ordinary verdict, and the sentence
+     * keeps saying where the value lives so the verdict is not mistaken for a probe.
+     */
+    public function testARecordedRotationOnAHostedCredentialIsAssessedRatherThanCalledUnobservable(): void
+    {
+        $inventory = $this->inventory([
+            $this->entry([
+                'key' => 'STAGING_BASIC_AUTH',
+                'source' => 'external',
+                'kind' => 'hosting',
+                'office' => 'Operations Lead',
+                'custodian' => 'Bewnet',
+                'rotated_on' => '2026-11-03',
+                'rotation_requested_on' => '2026-10-01',
+            ]),
+        ]);
+        $report = $inventory->report(self::TODAY, []);
+
+        self::assertSame('ok', $report[0]['state']);
+        self::assertSame('2027-02-01', $report[0]['due_on'], 'the 90-day interval still applies');
+        self::assertStringContainsString('rotated 2026-11-03', $report[0]['detail']);
+        self::assertStringContainsString('held outside this host', $report[0]['detail']);
+        self::assertStringNotContainsString('not observable', $report[0]['detail']);
+        self::assertFalse($inventory->hasFailure($report, true));
+    }
+
+    /** And a lapsed interval on a hosted credential is a failure, not an exemption. */
+    public function testALapsedIntervalOnAHostedCredentialIsOverdue(): void
+    {
+        $inventory = $this->inventory([
+            $this->entry([
+                'key' => 'STAGING_BASIC_AUTH',
+                'source' => 'external',
+                'kind' => 'hosting',
+                'office' => 'Operations Lead',
+                'custodian' => 'Bewnet',
+                'rotated_on' => '2026-06-01',
+            ]),
+        ]);
+        $report = $inventory->report(self::TODAY, []);
+
+        self::assertSame('overdue', $report[0]['state']);
+        self::assertStringContainsString('86 day(s) overdue', $report[0]['detail']);
+        self::assertTrue($inventory->hasFailure($report, false), 'overdue fails with or without --require-recorded');
+    }
+
+    /**
      * A request is not a rotation.
      *
      * D-10's panel-password finding is an exposure event, and the one thing worse than no record is a

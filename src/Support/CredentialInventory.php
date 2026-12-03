@@ -346,11 +346,17 @@ final class CredentialInventory
             'days_remaining' => null,
         ];
 
-        if ($entry['source'] === 'external') {
-            // The rotation of an external secret cannot be performed or observed from this host, so the
-            // only thing this register can hold is the request: when it was asked for, and by when it
-            // must happen. Without the date the request is a sentence in a chat log, which is how a
-            // panel password stays unchanged for a year while everyone believes it was raised.
+        // An external secret with nothing on record is the case this branch was written for: the value
+        // cannot be read from this host, so the register can hold only the request — when it was asked
+        // for, and by when it must happen. Without the date the request is a sentence in a chat log,
+        // which is how a panel password stays unchanged for a year while everyone believes it was raised.
+        //
+        // Once a rotation date is on record, though, refusing to look at it is how this report came to
+        // describe a gap that had already closed: on the day the htpasswd was actually replaced, the row
+        // still said "not observable from here". The date is now assessed like any other, and the fact
+        // that the value lives off this host is stated in the detail instead of used as a reason not to
+        // evaluate it.
+        if ($entry['source'] === 'external' && $entry['rotated_on'] === null) {
             if ($entry['rotation_requested_on'] !== null) {
                 return $base + [
                     'state' => 'unobservable',
@@ -365,7 +371,56 @@ final class CredentialInventory
             ];
         }
 
-        $configuredNow = in_array($entry['key'], $configured, true);
+        $row = $this->rotationState($entry, $now, in_array($entry['key'], $configured, true));
+
+        if ($entry['source'] === 'external') {
+            $row['detail'] .= '; the value is held outside this host, so this is a record rather than an'
+                . ' observation';
+        }
+
+        return $row;
+    }
+
+    /**
+     * The rotation state of a credential that has a `rotated_on` on record, or none at all.
+     *
+     * Split out of `reportOne` so the external-secret rule above can be a condition on the date rather
+     * than an early return: a hosted credential whose rotation is recorded is assessed exactly like any
+     * other, and only the sentence around the verdict mentions that its value lives elsewhere.
+     *
+     * @param array{
+     *     key: string,
+     *     source: string,
+     *     kind: string,
+     *     function: string,
+     *     office: string,
+     *     custodian: ?string,
+     *     interval_days: ?int,
+     *     rotated_on: ?string,
+     *     rotation_requested_on: ?string
+     * } $entry
+     *
+     * @return array{
+     *     key: string,
+     *     kind: string,
+     *     office: string,
+     *     custodian: ?string,
+     *     state: string,
+     *     detail: string,
+     *     due_on: ?string,
+     *     days_remaining: ?int
+     * }
+     */
+    private function rotationState(array $entry, DateTimeImmutable $now, bool $configuredNow): array
+    {
+        $base = [
+            'key' => $entry['key'],
+            'kind' => $entry['kind'],
+            'office' => $entry['office'],
+            'custodian' => $entry['custodian'],
+            'due_on' => null,
+            'days_remaining' => null,
+        ];
 
         if ($entry['rotated_on'] === null) {
             // The interval still applies, so an unset optional credential and an unrecorded one are
