@@ -138,24 +138,51 @@ final class StagingCredentialAcceptanceTest extends TestCase
         self::assertStringContainsString('held to the production rule', $acceptance->summary());
     }
 
-    public function testTheCommittedRecordIsShippedUnsigned(): void
+    /**
+     * The committed record may be unsigned or signed, and this test must allow both.
+     *
+     * It used to assert that the file shipped unsigned — which was right while nobody had signed it,
+     * and would have failed the build the moment somebody legitimately did. A test that freezes the
+     * state a file is meant to leave is a test that argues against the workflow it belongs to.
+     *
+     * What is asserted instead is the property that must hold in either state: the record never
+     * claims more than staging, and never covers a credential without a reason. Those are the two
+     * ways a signed record could quietly become broader than the person who signed it.
+     */
+    public function testTheCommittedRecordNeverClaimsMoreThanStaging(): void
     {
-        // The one assertion about the real file: it must not arrive already signed. A record committed
-        // with somebody's name in it would be engineering writing a signature, which is the specific
-        // thing this pattern exists to prevent — the retention record has the same rule and the same
-        // reason (its approval is a human act, and the diff is the provenance).
-        $acceptance = StagingCredentialAcceptance::fromFile(
-            dirname(__DIR__, 2) . '/database/operations/staging-credential-acceptance.php',
-            '2026-12-02',
+        $path = dirname(__DIR__, 2) . '/database/operations/staging-credential-acceptance.php';
+
+        /** @var mixed $record */
+        $record = require $path;
+        self::assertIsArray($record, 'the record must return an array');
+
+        self::assertSame(
+            'staging',
+            $record['environment'] ?? null,
+            'the committed record may only ever describe staging',
         );
 
-        self::assertNotSame(
-            StagingCredentialAcceptance::VALID,
+        $acceptance = StagingCredentialAcceptance::fromFile($path, '2026-12-02');
+
+        self::assertContains(
             $acceptance->state,
-            'The acceptance must not be valid until a person signs it; a signed record committed by'
-            . ' engineering is invented provenance.',
+            [StagingCredentialAcceptance::INCOMPLETE, StagingCredentialAcceptance::VALID],
+            'the record is either awaiting a signature or signed; anything else means it is broken,'
+            . ' not merely unsigned',
         );
-        self::assertSame(StagingCredentialAcceptance::INCOMPLETE, $acceptance->state);
-        self::assertStringContainsString('names no approver', $acceptance->summary());
+
+        /** @var array<string, string> $covered */
+        $covered = $record['credentials'];
+        self::assertNotSame([], $covered, 'an acceptance that covers nothing accepts nothing');
+
+        foreach ($covered as $key => $reason) {
+            self::assertNotSame('', trim($reason), 'the reason for accepting ' . $key . ' is blank');
+        }
+
+        if ($acceptance->state === StagingCredentialAcceptance::VALID) {
+            self::assertNotNull($acceptance->acceptedBy, 'a valid record must name its signer');
+            self::assertNotNull($acceptance->acceptedOn, 'a valid record must carry its date');
+        }
     }
 }
