@@ -16,7 +16,11 @@ use PHPUnit\Framework\TestCase;
  */
 final class StagingCredentialAcceptanceTest extends TestCase
 {
-    /** @param array<string, mixed> $overrides */
+    /**
+     * @param array<string, mixed> $overrides
+     *
+     * @return array<string, mixed>
+     */
     private function record(array $overrides = []): array
     {
         return $overrides + [
