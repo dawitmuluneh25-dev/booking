@@ -43,6 +43,7 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_DIR="${APP_DIR:-/home/hakimevx/domains/staging-booking.hakimerad.com}"
 PHP="${PHP:-/opt/alt/php83/usr/bin/php}"
 COMPOSER="${COMPOSER:-/usr/local/bin/composer}"
@@ -92,29 +93,45 @@ link_environment() {
     ln -sfn "$APP_DIR/var" "$dir/var"
 }
 
+# The gate answer a deployment must satisfy is the answer for the environment it deploys *to*.
+#
+# Before this, the script asked the production question everywhere, so a staging host could never
+# deploy once any gate was unmet — including the credential gate, which staging is allowed to run
+# with when a signed acceptance record says so. Asking the production question on staging did not
+# make staging safer; it made the rehearsal of the deploy path impossible, which is the opposite.
+#
+# The environment comes from the release's own .env, because that is the file the application reads
+# and therefore the one that decides what it refuses. DEPLOY_TARGET overrides it for a deliberate
+# test. An unknown APP_ENV is a refusal rather than a guess.
+deploy_target() {
+    local env_value
+
+    if [ -n "${DEPLOY_TARGET:-}" ]; then
+        printf '%s\n' "$DEPLOY_TARGET"
+        return 0
+    fi
+
+    env_value=$(sed -n 's/^APP_ENV=//p' "$APP_DIR/.env" | head -1 | tr -d '"' | tr -d "'" | tr -d ' ')
+
+    case "$env_value" in
+        production) printf 'production\n' ;;
+        staging) printf 'staging\n' ;;
+        '') fail "APP_ENV is unset in $APP_DIR/.env and DEPLOY_TARGET was not given" ;;
+        *) fail "APP_ENV=$env_value has no release-gate target; pass DEPLOY_TARGET explicitly" ;;
+    esac
+}
+
 # The document root's entry point. Constant across releases, and deliberately so: it is the file
 # that makes the symlink the switch. It carries its own failure mode, because a document root that
 # points at nothing must say so rather than emit a blank 200.
+#
+# The file is published from entrypoint.php beside this script, not from a heredoc, because
+# adopt-current-layout.sh publishes the same file. Two copies of this text would be two things to
+# keep in step, and the one that fell behind would be the one nobody was looking at.
 publish_entry_point() {
-    cat > "$PUBLIC_HTML/index.php" <<'PHP'
-<?php
-
-declare(strict_types=1);
-
-// Written by deploy.sh. This file does not change between releases: it hands the request to
-// current/public/index.php, so a release goes live when the `current` symlink moves and not
-// before. Nothing in the request path needs to know which release is being served.
-$entry = dirname(__DIR__) . '/current/public/index.php';
-
-if (!is_file($entry)) {
-    http_response_code(503);
-    header('Content-Type: text/plain; charset=UTF-8');
-    echo "No release is published.\n";
-    exit;
-}
-
-require $entry;
-PHP
+    [ -f "$SCRIPT_DIR/entrypoint.php" ] || fail "entrypoint.php is missing beside $0"
+    cp -f "$SCRIPT_DIR/entrypoint.php" "$PUBLIC_HTML/index.php"
+    return 0
 }
 
 rollback() {
@@ -194,7 +211,9 @@ if ! "$PHP" "$(live_console)" db:backup --require-encryption; then
 fi
 
 echo "== 6/9 release gates and configuration"
-"$PHP" "$RELEASES/$ID/bin/console" release:gates || fail "release:gates is not met (§3.3: no single gate authorises a release)"
+TARGET=$(deploy_target)
+echo "  gates for target: $TARGET"
+"$PHP" "$RELEASES/$ID/bin/console" release:gates --target="$TARGET" || fail "release:gates is not met for $TARGET (§3.3: no single gate authorises a release)"
 "$PHP" "$RELEASES/$ID/bin/console" config:check || fail "config:check rejected this environment"
 
 echo "== 7/9 migrate"

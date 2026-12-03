@@ -114,6 +114,16 @@ jobs:
             }
             END { exit bad }'
 
+      # R-06's control flow, without a host. The deploy script must stop at the checksum, at the
+      # gates, and at a failing migration, and must not move `current` in any of those cases; a
+      # good release must move it, and a rollback must put it back. The rehearsal on staging proves
+      # the deployment itself; this proves that a change which reordered the steps — publishing
+      # before migrating, moving the symlink before smoke — fails here rather than during a release.
+      #
+      # It runs here because it needs a POSIX filesystem: symlinks and `rm -rf` inside a temp tree.
+      - name: Rehearse the deploy script against stubs
+        run: bash deploy/tests/rehearsal-selftest.sh
+
       # The runtime has no third-party dependencies, and `composer audit --no-dev` treats that as an
       # error rather than as an empty result: it exits 1 with "No installed packages found". The
       # first step therefore guards on the package list instead of assuming the audit is a no-op,
