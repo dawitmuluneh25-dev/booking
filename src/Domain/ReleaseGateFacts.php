@@ -77,6 +77,8 @@ final readonly class ReleaseGateFacts
         /** @var list<string> */
         public array $stagingAcceptanceCovered = [],
         public bool $stagingAcceptanceCoversRecovery = false,
+        /** @var list<string> */
+        public array $schemaGaps = [],
     ) {
     }
 }

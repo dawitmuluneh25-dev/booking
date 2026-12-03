@@ -149,6 +149,26 @@ final class ReleaseGates
 
         foreach (self::GATES as $gate) {
             $assessment = $assessments[$gate['id']];
+            $missing = $this->missingTableFor($gate['id']);
+
+            // Four of these gates count rows. On a database that is behind the code, the table those rows
+            // live in does not exist yet — and the deploy script asks for the gates *before* it migrates,
+            // deliberately, so the first deploy to such an environment asks a question the environment
+            // cannot answer. That used to be a PDOException with a stack trace and absolute paths in the
+            // middle of a deployment; it is now a refusal that names the table and says what to do.
+            //
+            // The gate cannot be met here, and it also cannot be reported as a count of zero: "0 of 5
+            // routes verified" is a claim about the routes, when the truth is that nobody read them.
+            if ($missing !== null) {
+                $assessment = [
+                    'state' => 'open',
+                    'detail' => 'Cannot be assessed: this database has no `' . $missing . '` table, so the'
+                        . ' evidence this gate counts is not there to read. Reported as open rather than as'
+                        . ' zero — an empty count would be a claim, and this is the absence of one. Apply the'
+                        . ' migrations to this environment first; the deploy path asks for the gates before'
+                        . ' migrating, so it cannot bootstrap a database that is behind the code.',
+                ];
+            }
 
             $report[] = $gate + [
                 'state' => $assessment['state'],
@@ -157,6 +177,28 @@ final class ReleaseGates
         }
 
         return $report;
+    }
+
+    /**
+     * The table a gate counts rows from, when it is one of the four that do.
+     *
+     * `retention_activation`, `backup_readiness` and `credential_readiness` read records and files rather
+     * than tables, so they keep their ordinary answer on a database that has none.
+     */
+    private function missingTableFor(string $gateId): ?string
+    {
+        $table = match ($gateId) {
+            'policy_publication', 'intussusception_activation' => 'published_content',
+            'escalation_routes' => 'escalation_routes',
+            'operational_coverage' => 'operational_appointments',
+            default => null,
+        };
+
+        if ($table === null) {
+            return null;
+        }
+
+        return in_array($table, $this->facts->schemaGaps, true) ? $table : null;
     }
 
     /**

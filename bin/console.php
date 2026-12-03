@@ -731,8 +731,23 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
     // publication — the effective date determines when a reader can see the page, which is a separate
     // question and, for this release, a date in December. Counting `effective_on <= CURDATE()` here
     // made a correctly approved set read as unmet until the new year.
+    // A table that does not exist yet is not something to die on mid-deployment. It is a fact about the
+    // environment, and `ReleaseGates` turns it into a refusal that names the table rather than into a
+    // count of zero, which would be indistinguishable from a gate that was actually assessed and failed.
+    $schemaGaps = [];
+    $query = static function (string $table, string $sql) use ($pdo, &$schemaGaps): PDOStatement|false {
+        try {
+            return $pdo->query($sql);
+        } catch (Throwable) {
+            $schemaGaps[] = $table;
+
+            return false;
+        }
+    };
+
     $policy = ['total' => 0, 'published' => 0];
-    $statement = $pdo->query(
+    $statement = $query(
+        'published_content',
         "SELECT content_key,
                 MAX(
                     status = 'published'
@@ -757,7 +772,8 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
         }
     }
 
-    $intussusception = $pdo->query(
+    $intussusception = $query(
+        'published_content',
         "SELECT COUNT(*) FROM published_content
           WHERE content_key = 'service.intussusception' AND status = 'published'"
     );
@@ -765,7 +781,8 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
     $intussusceptionPublished = is_numeric($publishedCount) && (int) $publishedCount > 0;
 
     $routes = ['total' => 0, 'verified' => 0];
-    $statement = $pdo->query(
+    $statement = $query(
+        'escalation_routes',
         "SELECT COUNT(*) AS total,
                 SUM(is_active = 1 AND verified_at IS NOT NULL
                     AND contact_name <> '' AND contact_phone <> '') AS verified
@@ -788,9 +805,10 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
     // a holder and no deputy is an appointment with no cover, and counting it as covered would make the
     // gate greener than the page a coordinator reads.
     $appointments = ['named' => 0];
-    $statement = $pdo->query(
+    $statement = $query(
+        'operational_appointments',
         "SELECT COUNT(*) AS named FROM operational_appointments
-          WHERE holder_name IS NOT NULL AND deputy_name IS NOT NULL"
+           WHERE holder_name IS NOT NULL AND deputy_name IS NOT NULL"
     );
 
     if ($statement !== false) {
@@ -931,6 +949,7 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
         stagingAcceptanceDetail: $acceptance->summary(),
         stagingAcceptanceCovered: $acceptance->covered,
         stagingAcceptanceCoversRecovery: $acceptance->recoveryCopyAccepted,
+        schemaGaps: array_values(array_unique($schemaGaps)),
     );
 }
 

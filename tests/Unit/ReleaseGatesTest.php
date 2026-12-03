@@ -61,6 +61,7 @@ final class ReleaseGatesTest extends TestCase
             'stagingAcceptanceDetail' => null,
             'stagingAcceptanceCovered' => [],
             'stagingAcceptanceCoversRecovery' => false,
+            'schemaGaps' => [],
         ];
 
         /** @var array<string, mixed> $merged */
@@ -115,6 +116,12 @@ final class ReleaseGatesTest extends TestCase
                 : null,
             stagingAcceptanceCovered: $accepted,
             stagingAcceptanceCoversRecovery: $flag($merged['stagingAcceptanceCoversRecovery']),
+            // Filtered rather than cast: a stray non-string in an override should vanish, not become a
+            // table name that the gate then reports as missing.
+            schemaGaps: array_values(array_filter(
+                is_array($merged['schemaGaps']) ? $merged['schemaGaps'] : [],
+                static fn (mixed $table): bool => is_string($table),
+            )),
             recoveryKeyPresent: $flag($merged['recoveryKeyPresent']),
             retentionValidation: is_string($merged['retentionValidation'])
                 ? $merged['retentionValidation']
@@ -293,6 +300,47 @@ final class ReleaseGatesTest extends TestCase
             'open',
             $this->gate('operational_coverage', ['appointmentsNamed' => 3])['state']
         );
+    }
+
+    /**
+     * A database behind the code cannot answer four of these gates, and must say so.
+     *
+     * Found on staging during the R-06 rehearsal, not by reading the code: the deploy script asks for the
+     * gates *before* it migrates — deliberately, so an unapproved release never moves a schema — which
+     * means the first deploy to an environment whose schema is behind HEAD asks a question that
+     * environment cannot answer. It answered with a PDOException and a stack trace through the deploy log.
+     *
+     * A refusal that names the table is both legible and true. A count of zero would be neither: "0 of 5
+     * appointments have a holder and a deputy" sends the reader to the staffing question when the real
+     * answer is that no row was ever read.
+     */
+    public function testAGateWhoseTableIsMissingRefusesRatherThanCountingZero(): void
+    {
+        $coverage = $this->gate('operational_coverage', ['schemaGaps' => ['operational_appointments']]);
+
+        self::assertSame('open', $coverage['state']);
+        self::assertStringContainsString('Cannot be assessed', $coverage['detail']);
+        self::assertStringContainsString('operational_appointments', $coverage['detail']);
+        self::assertStringNotContainsString('0 of 5', $coverage['detail']);
+
+        // A gate that reads records and files rather than a table keeps its ordinary answer, so a missing
+        // table does not become a blanket excuse.
+        self::assertSame(
+            $this->gate('retention_activation')['state'],
+            $this->gate('retention_activation', ['schemaGaps' => ['escalation_routes']])['state'],
+            'a gate that reads no table is unaffected by a gap in someone else\'s',
+        );
+        self::assertSame('partial', $this->gate('operational_coverage')['state'], 'no gap, no refusal');
+    }
+
+    /** The two gates that read `published_content` both name it; neither borrows the other's table. */
+    public function testEachGateNamesOnlyTheTableItReads(): void
+    {
+        $policies = $this->gate('policy_publication', ['schemaGaps' => ['published_content']]);
+        self::assertStringContainsString('published_content', $policies['detail']);
+
+        $routes = $this->gate('escalation_routes', ['schemaGaps' => ['published_content']]);
+        self::assertStringNotContainsString('Cannot be assessed', $routes['detail'], 'escalation_routes was read');
     }
 
     /** An encrypted archive is half of that gate; the restore test is the half nobody has run. */
