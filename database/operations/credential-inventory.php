@@ -130,7 +130,14 @@ return [
             // Same custodian as the panel, and for the same reason: one person holds the hosting surface.
             'custodian' => 'Bewnet',
             'interval_days' => 90,
-            'rotated_on' => null,
+            // Rotated 3 December 2026, ahead of the deploy rehearsal that needs the credential to smoke.
+            // Verified from the host: unauthenticated 401, new password 200 on / and /healthz, wrong
+            // password 401, and the pre-rotation hash replaced rather than supplemented.
+            //
+            // One thing learned and worth not repeating: the file must stay mode 644. At 640 the
+            // LiteSpeed worker cannot read it and every credential — including the correct one — is
+            // refused, which reads exactly like a wrong password from outside.
+            'rotated_on' => '2026-12-03',
             'rotation_requested_on' => '2026-11-26',
         ],
         [

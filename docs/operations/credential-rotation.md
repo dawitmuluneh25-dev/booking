@@ -320,10 +320,22 @@ because the parser rejects rolled-over dates rather than silently reading 31 Nov
 **The gaps it names today**, with the reasoning committed beside each one: the staging schema is seeded and
 holds no patient records (`DB_PASSWORD`), staging writes no retained archive (`BACKUP_ENCRYPTION_KEY`), the
 log driver is used so no provider key is in play (`NOTIFY_BREVO_API_KEY`), the bridge is stubbed
-(`NOTIFY_HTTP_TOKEN`), and the hosting pair are the two the Operations Lead was already asked to rotate on
-26 November (`PANEL_PASSWORD`, `STAGING_BASIC_AUTH`, `ADMIN_LOGIN`). The recovery copy is accepted for
+(`NOTIFY_HTTP_TOKEN`), and two of the three hosting items the Operations Lead was asked to rotate on
+26 November are still outstanding (`PANEL_PASSWORD`, `ADMIN_LOGIN`). The recovery copy is accepted for
 staging only, with the reason stated there — and that reasoning does not transfer to production, where
 §10 governs.
+
+**`STAGING_BASIC_AUTH` left this list on 3 December 2026** because it was rotated, not because the
+acceptance was widened: the htpasswd entry was replaced and the register carries `rotated_on`. It went
+first because the deploy rehearsal's smoke step authenticates through it, so it was the one gap whose
+closure bought something inside engineering's control rather than on a panel or a provider console.
+
+The rotation also cost twenty minutes of staging sign-in, which is worth recording. The new hash was
+written and `chmod 640` applied — tidier than the 644 it replaced — and *every* credential then returned
+401, the correct one included. The file sits above the document root and is never served, so the tighter
+mode was purely cosmetic; what it actually did was make the file unreadable to the LiteSpeed worker, which
+turned a bad mode into a lockout that looked from outside exactly like a wrong password. 644 restored
+service with the rotated hash in place. **Keep it at 644**; on this host, tightening it is an outage.
 
 **For production, use the checklist:** `docs/operations/credential-production-checklist.md` maps each of
 these seven to its §5 verification and the exact `rotated_on` edit, so a rotation closes in one commit.

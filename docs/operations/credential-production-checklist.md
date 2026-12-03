@@ -2,33 +2,40 @@
 
 **Purpose:** close the `credential_readiness` gate for **production** without reading a second document
 per credential. One row below carries everything a rotation needs: who holds it, the validation that
-proves the new value works, and the exact line to change so the commit records it.
+proves the new value works, and the exact edit so the commit records it.
 
 **Scope:** production only. Staging does not use this file; staging runs on the acceptance record in
 `database/operations/staging-credential-acceptance.php`, and the reasoning behind that is §11 of
 `docs/operations/credential-rotation.md`.
 
-**Current state, 2 December 2026:** `php bin/console release:gates` reports `[PARTIAL] Credential
-production readiness` — 7 of 8 credentials have no rotation on record. `APP_SECRET` is the one that does
-(`rotated_on '2026-11-26'`), so it is not on this list.
+**Current state, 3 December 2026:** `php bin/console release:gates` reports `[PARTIAL] Credential
+production readiness` — **6 of 8** credentials have no rotation on record. `APP_SECRET` carries
+`rotated_on '2026-11-26'` and is not on this list; `STAGING_BASIC_AUTH` was rotated on 3 December 2026
+(row 6) and is not outstanding either.
 
 ---
 
 ## 1. The seven, in one table
 
-Line numbers are for `database/operations/credential-inventory.php` at the commit that introduced this
-file. Use the key and the current value to find the line if it has moved — the value is what matters, not
-the number.
+Find each row by its key in `database/operations/credential-inventory.php`, not by a line number: the
+entry's `'key' => '<CREDENTIAL>'` is stable, and the earlier line references in this table had already
+drifted by the time the first rotation was recorded. The value to change is the `'rotated_on' => null,`
+inside that credential's entry — nothing else in the file moves.
 
 | # | Credential | Custodian | §5 verification (must pass before the commit) | The edit |
 |---|---|---|---|---|
-| 1 | `DB_PASSWORD` | Dawit Muluneh | `php bin/console doctor` reports `db-connect` **and** `php bin/console migrate:status` lists without error | line 45: `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
-| 2 | `BACKUP_ENCRYPTION_KEY` | Dawit Muluneh | `php bin/console db:backup --require-encryption` writes `*.enc`, then `php bin/console db:restore-drill` on that file prints identical row counts | line 72: `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
-| 3 | `NOTIFY_BREVO_API_KEY` | Dawit Muluneh | `php bin/console outbox:dispatch` returns a provider id rather than a 401, **and** `php bin/console outbox:receipt` accepts it | line 82: `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
-| 4 | `NOTIFY_HTTP_TOKEN` | Dawit Muluneh | a dispatch to the configured bridge returns 2xx; the same call with a wrong token returns 401 rather than a retry storm | line 92: `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
-| 5 | `PANEL_PASSWORD` | Bewnet | sign in to the DirectAdmin panel **and** connect over FTPS — one secret, two surfaces, so verifying one verifies neither | line 113: `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
-| 6 | `STAGING_BASIC_AUTH` | Bewnet | `curl -I https://<staging>/` returns 401 without credentials and 200 with them | line 125: `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
-| 7 | `ADMIN_LOGIN` | Dawit Muluneh | sign in as the account and confirm the audit trail records the session | line 136: `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
+| 1 | `DB_PASSWORD` | Dawit Muluneh | `php bin/console doctor` reports `db-connect` **and** `php bin/console migrate:status` lists without error | `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
+| 2 | `BACKUP_ENCRYPTION_KEY` | Dawit Muluneh | `php bin/console db:backup --require-encryption` writes `*.enc`, then `php bin/console db:restore-drill` on that file prints identical row counts | `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
+| 3 | `NOTIFY_BREVO_API_KEY` | Dawit Muluneh | `php bin/console outbox:dispatch` returns a provider id rather than a 401, **and** `php bin/console outbox:receipt` accepts it | `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
+| 4 | `NOTIFY_HTTP_TOKEN` | Dawit Muluneh | a dispatch to the configured bridge returns 2xx; the same call with a wrong token returns 401 rather than a retry storm | `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
+| 5 | `PANEL_PASSWORD` | Bewnet | sign in to the DirectAdmin panel **and** connect over FTPS — one secret, two surfaces, so verifying one verifies neither | `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
+| 6 | `STAGING_BASIC_AUTH` | Bewnet | **done 2026-12-03** — unauthenticated `401`, new credential `200` on `/` and `/healthz`, wrong credential `401` | recorded: `'rotated_on' => '2026-12-03',` |
+| 7 | `ADMIN_LOGIN` | Dawit Muluneh | sign in as the account and confirm the audit trail records the session | `'rotated_on' => null,` → `'rotated_on' => 'YYYY-MM-DD',` |
+
+Row 6 also carries a second lesson, because it went wrong before it went right: the htpasswd file must
+stay at mode **644**. At 640 the LiteSpeed worker cannot read it and every credential is refused,
+including the correct one, which from outside is indistinguishable from a wrong password. See §11 of
+`credential-rotation.md`.
 
 `YYYY-MM-DD` is **the day the new value was put into service**, not the day the ticket was opened and not
 the day it was requested. A date earlier than the act is the same lie as no date at all, only harder to
