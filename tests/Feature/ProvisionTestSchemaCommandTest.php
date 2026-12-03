@@ -87,6 +87,36 @@ final class ProvisionTestSchemaCommandTest extends TestCase
         );
     }
 
+    public function testItNamesAnUnreachableServerInsteadOfDying(): void
+    {
+        $root = dirname(__DIR__, 2);
+        Env::load($root . '/.env');
+
+        // A port nothing listens on. `Env::get()` prefers the process environment over the parsed
+        // file, so this reaches `Config::database()` without editing `.env`. It is restored in
+        // `finally` because a leaked DB_PORT would silently point every later test at a closed port,
+        // turning this into a failure that appears in an unrelated class.
+        $original = getenv('DB_PORT');
+        putenv('DB_PORT=1');
+
+        try {
+            ob_start();
+            $code = (new ProvisionTestSchemaCommand(new Config($root)))->execute([]);
+            $stdout = (string) ob_get_clean();
+        } finally {
+            if ($original === false) {
+                putenv('DB_PORT');
+            } else {
+                putenv('DB_PORT=' . $original);
+            }
+        }
+
+        // The operator gets a sentence and an exit code, not an uncaught PDOException with a stack
+        // trace and the installation's absolute paths — which is what boot-time failures used to do.
+        self::assertSame(1, $code, 'An unreachable server must report failure, not throw.');
+        self::assertSame('', $stdout, 'Nothing should be printed as success when the server is unreachable.');
+    }
+
     /**
      * Runs the command with its output captured.
      *
