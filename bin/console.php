@@ -349,7 +349,10 @@ function helpText(): string
         '  php bin/console notify:queue-health      Is the outbox being drained?',
         '  php bin/console notify:dispatch-check [--interval=5]',
         '                                      Did the dispatcher run at all, and recently?',
-        '  php bin/console release:gates [--json]   Print the seven §3.2 release gates and their evidence',
+        '  php bin/console release:gates [--json] [--target=staging]',
+        '                                      Print the seven §3.2 release gates and their evidence.',
+        '                                      No target means production, which is the strict answer;',
+        '                                      staging differs only against a signed acceptance record.',
         '  php bin/console escalation:seed-register',
         '                                      Create the five D-06 route categories, empty and inactive',
         '',
@@ -636,7 +639,30 @@ function reportCredentials(Application $app, array $options): int
  */
 function reportReleaseGates(Application $app, array $options): int
 {
-    $report = (new \App\Domain\ReleaseGates(collectReleaseGateFacts($app)))->assess();
+    $target = \App\Domain\ReleaseGates::TARGET_PRODUCTION;
+    $requested = null;
+
+    foreach ($options as $option) {
+        if (str_starts_with($option, '--target=')) {
+            $requested = substr($option, strlen('--target='));
+        }
+    }
+
+    if ($requested !== null && $requested !== \App\Domain\ReleaseGates::TARGET_STAGING) {
+        if ($requested !== \App\Domain\ReleaseGates::TARGET_PRODUCTION) {
+            fwrite(STDERR, 'Unknown --target "' . $requested . '". Use production or staging.' . PHP_EOL);
+            fwrite(STDERR, 'Staging is the only narrower target, and it needs a committed acceptance'
+                . ' record to change any answer.' . PHP_EOL);
+
+            return 2;
+        }
+    }
+
+    if ($requested === \App\Domain\ReleaseGates::TARGET_STAGING) {
+        $target = \App\Domain\ReleaseGates::TARGET_STAGING;
+    }
+
+    $report = (new \App\Domain\ReleaseGates(collectReleaseGateFacts($app), $target))->assess();
 
     if (in_array('--json', $options, true)) {
         echo json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
@@ -645,7 +671,16 @@ function reportReleaseGates(Application $app, array $options): int
         return \App\Domain\ReleaseGates::blockedCount($report) === 0 ? 0 : 1;
     }
 
-    echo 'Release gates — HR-ENG-DEC-R1-003 §3.2, ' . count($report) . ' gates' . PHP_EOL . PHP_EOL;
+    echo 'Release gates — HR-ENG-DEC-R1-003 §3.2, ' . count($report) . ' gates, target: '
+        . strtoupper($target) . PHP_EOL;
+
+    if ($target === \App\Domain\ReleaseGates::TARGET_STAGING) {
+        echo 'Staging is the narrower question: only the credential row may differ, and only against a'
+            . ' signed acceptance record in this checkout. This result authorises nothing for production.'
+            . PHP_EOL;
+    }
+
+    echo PHP_EOL;
 
     foreach ($report as $gate) {
         printf("[%-7s] %-36s %s\n", strtoupper($gate['state']), $gate['name'], $gate['authority']);
@@ -656,8 +691,15 @@ function reportReleaseGates(Application $app, array $options): int
     $blocked = \App\Domain\ReleaseGates::blockedCount($report);
 
     if ($blocked === 0) {
-        echo 'All seven gates are met. §3.3 still requires documented release authorisation from the'
-            . ' responsible owners: this command reports, it does not approve.' . PHP_EOL;
+        if ($target === \App\Domain\ReleaseGates::TARGET_STAGING) {
+            echo 'All seven gates are met for staging. The credential row is met against the committed'
+                . ' acceptance record, not against the register: the same register still assesses as'
+                . ' partial for production. Run this command with no target to see that answer.'
+                . ' §3.3 still requires documented authorisation.' . PHP_EOL;
+        } else {
+            echo 'All seven gates are met. §3.3 still requires documented release authorisation from the'
+                . ' responsible owners: this command reports, it does not approve.' . PHP_EOL;
+        }
 
         return 0;
     }
@@ -784,7 +826,14 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
         }
     }
 
+    // The counts are what the gate prints; the lists are what a staging acceptance has to name. Both
+    // come from the same pass, because a record that accepted "3 of 7" without saying which three would
+    // be an acceptance of arithmetic rather than of secrets.
     $credentials = ['total' => 0, 'rotated' => 0, 'named' => 0];
+    $unrotated = [];
+    $uncustodied = [];
+    $overdue = [];
+    $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
     $registerPath = $config->root('database/operations/credential-inventory.php');
 
     if (is_file($registerPath)) {
@@ -795,13 +844,40 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
 
             if ($entry['rotated_on'] !== null) {
                 $credentials['rotated']++;
+            } else {
+                $unrotated[] = $entry['key'];
             }
 
             if ($entry['custodian'] !== null) {
                 $credentials['named']++;
+            } else {
+                $uncustodied[] = $entry['key'];
+            }
+
+            // A future date or a lapsed interval, computed here rather than in the gate so that the
+            // gate stays a pure function of the facts it is handed.
+            if ($entry['rotated_on'] !== null) {
+                $rotated = \DateTimeImmutable::createFromFormat('!Y-m-d', $entry['rotated_on']);
+
+                if ($rotated === false || $rotated > $now) {
+                    $overdue[] = $entry['key'];
+                } elseif (
+                    $entry['interval_days'] !== null
+                    && $rotated->modify('+' . $entry['interval_days'] . ' days') < $now
+                ) {
+                    $overdue[] = $entry['key'];
+                }
             }
         }
     }
+
+    // Read whether or not the target is staging: the record's own state is a fact about the checkout,
+    // and a production assessment that hid it would be the report that cannot explain why staging and
+    // production disagree.
+    $acceptance = \App\Support\StagingCredentialAcceptance::fromFile(
+        $config->root('database/operations/staging-credential-acceptance.php'),
+        $now->format('Y-m-d'),
+    );
 
     // The number of policy pages is a property of the source, not of what happens to be in this
     // database: a development schema that a test has swept should not make the gate look closer to
@@ -848,6 +924,13 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
         recoveryKeyPresent: $recovery !== null && is_file($recovery),
         retentionValidation: $validation->state,
         retentionValidationDetail: $validation->summary(),
+        credentialsUnrotated: $unrotated,
+        credentialsUncustodied: $uncustodied,
+        credentialsOverdue: $overdue,
+        stagingAcceptance: $acceptance->state,
+        stagingAcceptanceDetail: $acceptance->summary(),
+        stagingAcceptanceCovered: $acceptance->covered,
+        stagingAcceptanceCoversRecovery: $acceptance->recoveryCopyAccepted,
     );
 }
 

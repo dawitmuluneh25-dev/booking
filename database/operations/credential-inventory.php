@@ -29,7 +29,15 @@
  * hosting panel. That is a defensible small-clinic arrangement and a single point of failure, and both
  * of those things are true at once.
  *
- * Editing this file is how a rotation is recorded. See docs/operations/credential-rotation.md.
+ * Editing this file is how a rotation is recorded. See docs/operations/credential-rotation.md, and for
+ * production docs/operations/credential-production-checklist.md, which maps each unrotated row to its
+ * verification and the exact edit.
+ *
+ * Staging does not wait for these dates. `database/operations/staging-credential-acceptance.php` is a
+ * separate, signed, expiring record of which gaps staging accepts; `release:gates --target=staging`
+ * reads it and `release:gates` — the production question, and the default — does not. Nothing in this
+ * file changes when staging is accepted, which is the point: an acceptance must never look like a
+ * rotation.
  */
 
 return [

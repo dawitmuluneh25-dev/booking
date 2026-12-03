@@ -251,3 +251,65 @@ The field records when the request was made and leaves `rotated_on` null until t
 `security:credentials` prints it (`rotation requested 2026-11-26, not observable from here`), and
 `--require-recorded` still fails the row. A request recorded as a rotation would be the same lie as no record
 at all, only better hidden.
+
+---
+
+## 11. Staging may run on a partial state — production may not
+
+The gate had two answers and both were wrong for staging. `met` required a rotation history that four of
+these seven credentials cannot obtain without a hosting panel and a provider console; `partial` was the
+same answer production gets, so a staging release carried a blocker nobody inside engineering could close.
+The pressure that creates is to relax the gate for everywhere, which is how a staging exception becomes a
+production one.
+
+So the partial state is now **defined rather than tolerated**. A committed record at
+`database/operations/staging-credential-acceptance.php` states the environment it applies to, the person
+who accepted the remaining gaps, the date, an end date, and the exact credentials covered. The gate reads
+it for one target only:
+
+```
+php bin/console release:gates                    # production, the strict answer, no record consulted
+php bin/console release:gates --target=staging   # staging, the record consulted
+```
+
+**Production remains out of scope.** The default target is production, so a caller that says nothing gets
+the strict answer; the record is not read on that path at all. A staging acceptance can therefore never
+turn the production question green by being present, by being copied to a release host, or by being
+forgotten about. That is the single property this design exists to guarantee, and
+`ReleaseGatesTest::testAStagingAcceptanceCannotMakeProductionMet` asserts it directly.
+
+**What the record must contain to count.** Each of these is a way a temporary exception becomes permanent,
+and each is refused:
+
+| Rule | Refusal |
+|---|---|
+| It must say `staging` | Any other environment is `wrong-environment` and covers nothing at all — a copy of the file on a production host authorises nothing |
+| It must name a person and a date | No approver, or no `accepted_on`, is `incomplete` |
+| It must have an end date after the acceptance | A missing or non-later `review_by` is `incomplete`; a passed one is `expired` and the gate drops back |
+| It must enumerate credentials | An empty list is `incomplete`. There is no wildcard, so a credential added to the register later is **not** covered |
+
+**What it still cannot forgive**, for either target:
+
+- **A rotation date in the future, or a lapsed interval.** Those are a typo or a rotation that was due and
+  was not done — wrong data, not a gap in provenance. Accepting them would make the register uncomputable.
+- **A secret with no custodian.** A rotation that never happened is a fact about the past; a secret nobody
+  holds is a gap today. Staging may trade away the first and not the second.
+- **The D-08 recovery copy**, unless the record says in writing why staging needs none. It is not an entry
+  in the register, so naming every credential does not name it.
+
+**It ships unsigned.** `accepted_by` and `accepted_on` are null in the committed file, so the record reads
+`incomplete` and staging stays on the production rule until a person fills in two fields and commits. That
+is deliberate: a risk acceptance is a signature, and a signature typed by engineering is the invented
+provenance D-07 forbids for appointments and the retention record forbids for periods. The commit is the
+provenance; `git log -p database/operations/staging-credential-acceptance.php` is the audit trail.
+
+**The gaps it names today**, with the reasoning committed beside each one: the staging schema is seeded and
+holds no patient records (`DB_PASSWORD`), staging writes no retained archive (`BACKUP_ENCRYPTION_KEY`), the
+log driver is used so no provider key is in play (`NOTIFY_BREVO_API_KEY`), the bridge is stubbed
+(`NOTIFY_HTTP_TOKEN`), and the hosting pair are the two the Operations Lead was already asked to rotate on
+26 November (`PANEL_PASSWORD`, `STAGING_BASIC_AUTH`, `ADMIN_LOGIN`). The recovery copy is accepted for
+staging only, with the reason stated there — and that reasoning does not transfer to production, where
+§10 governs.
+
+**For production, use the checklist:** `docs/operations/credential-production-checklist.md` maps each of
+these seven to its §5 verification and the exact `rotated_on` edit, so a rotation closes in one commit.

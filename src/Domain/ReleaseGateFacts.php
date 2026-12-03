@@ -33,6 +33,13 @@ final readonly class ReleaseGateFacts
      * @param int      $credentialsTotal        credentials in the D-10 register
      * @param int      $credentialsWithRotation those carrying a rotation date
      * @param int      $credentialsWithCustodian those naming a person
+     * @param list<string> $credentialsUnrotated  keys with no rotation on record, so a staging
+     *                                            acceptance can name them rather than count them
+     * @param list<string> $credentialsUncustodied keys naming nobody, same reason
+     * @param list<string> $credentialsOverdue    keys whose rotation date is in the future or whose
+     *                                            interval has lapsed. Never acceptable, staging or not:
+     *                                            these are wrong data or a missed rotation, not gaps in
+     *                                            provenance that anyone can accept on another's behalf
      * @param bool     $recoveryKeyPresent      the D-08 independent recovery copy exists
      * @param string|null $retentionValidation  `RetentionValidationRecord::*`; null when the caller
      *                                          cannot read the register, which is not the same as
@@ -58,6 +65,18 @@ final readonly class ReleaseGateFacts
         public bool $recoveryKeyPresent = false,
         public ?string $retentionValidation = null,
         public ?string $retentionValidationDetail = null,
+        /** @var list<string> */
+        public array $credentialsUnrotated = [],
+        /** @var list<string> */
+        public array $credentialsUncustodied = [],
+        /** @var list<string> */
+        public array $credentialsOverdue = [],
+        /** `StagingCredentialAcceptance::*`; null when no record could be read. */
+        public ?string $stagingAcceptance = null,
+        public ?string $stagingAcceptanceDetail = null,
+        /** @var list<string> */
+        public array $stagingAcceptanceCovered = [],
+        public bool $stagingAcceptanceCoversRecovery = false,
     ) {
     }
 }

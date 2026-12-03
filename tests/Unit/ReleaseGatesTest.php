@@ -7,6 +7,7 @@ namespace Tests\Unit;
 use App\Domain\ReleaseGateFacts;
 use App\Domain\ReleaseGates;
 use App\Support\RetentionValidationRecord;
+use App\Support\StagingCredentialAcceptance;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -39,11 +40,27 @@ final class ReleaseGatesTest extends TestCase
             'encryptedArchives' => 1,
             'restoreDrillRecorded' => null,
             'credentialsTotal' => 8,
-            'credentialsWithRotation' => 0,
-            'credentialsWithCustodian' => 0,
+            // The register's real shape on 1 December 2026: one rotation on record (APP_SECRET), every
+            // custodian named. The counts below are derived from these lists rather than given, so a test
+            // cannot assert a count the list does not support.
+            'credentialsUnrotated' => [
+                'DB_PASSWORD',
+                'BACKUP_ENCRYPTION_KEY',
+                'NOTIFY_BREVO_API_KEY',
+                'NOTIFY_HTTP_TOKEN',
+                'PANEL_PASSWORD',
+                'STAGING_BASIC_AUTH',
+                'ADMIN_LOGIN',
+            ],
+            'credentialsUncustodied' => [],
+            'credentialsOverdue' => [],
             'recoveryKeyPresent' => false,
             'retentionValidation' => null,
             'retentionValidationDetail' => null,
+            'stagingAcceptance' => null,
+            'stagingAcceptanceDetail' => null,
+            'stagingAcceptanceCovered' => [],
+            'stagingAcceptanceCoversRecovery' => false,
         ];
 
         /** @var array<string, mixed> $merged */
@@ -54,6 +71,23 @@ final class ReleaseGatesTest extends TestCase
         // real observation.
         $count = static fn (mixed $value): int => is_int($value) ? $value : 0;
         $flag = static fn (mixed $value): bool => $value === true;
+
+        /** @var list<string> $unrotated */
+        $unrotated = is_array($merged['credentialsUnrotated']) ? array_values($merged['credentialsUnrotated']) : [];
+        /** @var list<string> $uncustodied */
+        $uncustodied = is_array($merged['credentialsUncustodied'])
+            ? array_values($merged['credentialsUncustodied'])
+            : [];
+        /** @var list<string> $overdueRotations */
+        $overdueRotations = is_array($merged['credentialsOverdue'])
+            ? array_values($merged['credentialsOverdue'])
+            : [];
+        /** @var list<string> $accepted */
+        $accepted = is_array($merged['stagingAcceptanceCovered'])
+            ? array_values($merged['stagingAcceptanceCovered'])
+            : [];
+
+        $total = $count($merged['credentialsTotal']);
 
         return new ReleaseGateFacts(
             policyPagesTotal: $count($merged['policyPagesTotal']),
@@ -69,9 +103,18 @@ final class ReleaseGatesTest extends TestCase
             restoreDrillRecorded: is_bool($merged['restoreDrillRecorded'])
                 ? $merged['restoreDrillRecorded']
                 : null,
-            credentialsTotal: $count($merged['credentialsTotal']),
-            credentialsWithRotation: $count($merged['credentialsWithRotation']),
-            credentialsWithCustodian: $count($merged['credentialsWithCustodian']),
+            credentialsTotal: $total,
+            credentialsWithRotation: max(0, $total - count($unrotated)),
+            credentialsWithCustodian: max(0, $total - count($uncustodied)),
+            credentialsUnrotated: $unrotated,
+            credentialsUncustodied: $uncustodied,
+            credentialsOverdue: $overdueRotations,
+            stagingAcceptance: is_string($merged['stagingAcceptance']) ? $merged['stagingAcceptance'] : null,
+            stagingAcceptanceDetail: is_string($merged['stagingAcceptanceDetail'])
+                ? $merged['stagingAcceptanceDetail']
+                : null,
+            stagingAcceptanceCovered: $accepted,
+            stagingAcceptanceCoversRecovery: $flag($merged['stagingAcceptanceCoversRecovery']),
             recoveryKeyPresent: $flag($merged['recoveryKeyPresent']),
             retentionValidation: is_string($merged['retentionValidation'])
                 ? $merged['retentionValidation']
@@ -87,9 +130,12 @@ final class ReleaseGatesTest extends TestCase
      *
      * @return array{state: string, detail: string}
      */
-    private function gate(string $id, array $overrides = []): array
-    {
-        foreach ((new ReleaseGates($this->facts($overrides)))->assess() as $row) {
+    private function gate(
+        string $id,
+        array $overrides = [],
+        string $target = ReleaseGates::TARGET_PRODUCTION,
+    ): array {
+        foreach ((new ReleaseGates($this->facts($overrides), $target))->assess() as $row) {
             if ($row['id'] === $id) {
                 return ['state' => $row['state'], 'detail' => $row['detail']];
             }
@@ -275,10 +321,131 @@ final class ReleaseGatesTest extends TestCase
         self::assertStringContainsString('no rotation on record', $partial['detail']);
 
         self::assertSame('met', $this->gate('credential_readiness', [
-            'credentialsWithRotation' => 8,
-            'credentialsWithCustodian' => 8,
+            'credentialsUnrotated' => [],
             'recoveryKeyPresent' => true,
         ])['state']);
+    }
+
+    /**
+     * The direction that must never happen: a signed staging record turning the production answer green.
+     */
+    public function testAStagingAcceptanceCannotMakeProductionMet(): void
+    {
+        $signed = $this->signedAcceptance();
+
+        self::assertSame('met', $this->gate(
+            'credential_readiness',
+            $signed,
+            ReleaseGates::TARGET_STAGING,
+        )['state']);
+
+        $production = $this->gate('credential_readiness', $signed);
+
+        self::assertSame('partial', $production['state']);
+        self::assertStringContainsString('7 with no rotation on record', $production['detail']);
+        self::assertStringNotContainsString('Met for staging only', $production['detail']);
+    }
+
+    public function testStagingDefaultsToTheProductionQuestionWhenNoTargetIsGiven(): void
+    {
+        $gates = new ReleaseGates($this->facts($this->signedAcceptance()));
+
+        self::assertSame(ReleaseGates::TARGET_PRODUCTION, $gates->target());
+        self::assertTrue($gates->isProduction());
+    }
+
+    public function testTheDefaultFactsAreNotAcceptedForStagingUnlessTheRecordIsValid(): void
+    {
+        // Same coverage, but the record is absent: the gap is the record, not the intent to accept.
+        $gate = $this->gate(
+            'credential_readiness',
+            ['credentialsUnrotated' => ['DB_PASSWORD'], 'recoveryKeyPresent' => true],
+            ReleaseGates::TARGET_STAGING,
+        );
+
+        self::assertSame('partial', $gate['state']);
+        self::assertStringContainsString('held to the production rule', $gate['detail']);
+    }
+
+    public function testStagingRefusesACredentialTheRecordDoesNotName(): void
+    {
+        $gate = $this->gate('credential_readiness', [
+            'credentialsUnrotated' => ['DB_PASSWORD', 'SOMETHING_ADDED_LATER'],
+            'recoveryKeyPresent' => true,
+            'stagingAcceptance' => StagingCredentialAcceptance::VALID,
+            'stagingAcceptanceDetail' => '[VALID] accepted',
+            'stagingAcceptanceCovered' => ['DB_PASSWORD'],
+            'stagingAcceptanceCoversRecovery' => true,
+        ], ReleaseGates::TARGET_STAGING);
+
+        self::assertSame('partial', $gate['state']);
+        self::assertStringContainsString('does not cover SOMETHING_ADDED_LATER', $gate['detail']);
+    }
+
+    public function testStagingCannotAcceptASecretNobodyOwns(): void
+    {
+        $gate = $this->gate('credential_readiness', [
+            'credentialsUncustodied' => ['ADMIN_LOGIN'],
+        ] + $this->signedAcceptance(), ReleaseGates::TARGET_STAGING);
+
+        self::assertSame('partial', $gate['state']);
+        self::assertStringContainsString('cannot accept an unowned secret', $gate['detail']);
+    }
+
+    public function testNeitherTargetAcceptsAnOverdueOrFutureDatedRotation(): void
+    {
+        foreach ([ReleaseGates::TARGET_PRODUCTION, ReleaseGates::TARGET_STAGING] as $target) {
+            $gate = $this->gate('credential_readiness', [
+                'credentialsOverdue' => ['APP_SECRET'],
+                'recoveryKeyPresent' => true,
+            ] + $this->signedAcceptance(), $target);
+
+            self::assertSame('partial', $gate['state'], 'target: ' . $target);
+            self::assertStringContainsString('is not a staging trade-off', $gate['detail']);
+        }
+    }
+
+    public function testStagingStillNeedsTheRecoveryCopyUnlessTheRecordSaysWhyNot(): void
+    {
+        $withoutReason = $this->gate('credential_readiness', [
+            'recoveryKeyPresent' => false,
+            'stagingAcceptanceCoversRecovery' => false,
+        ] + $this->signedAcceptance(), ReleaseGates::TARGET_STAGING);
+
+        self::assertSame('partial', $withoutReason['state']);
+        self::assertStringContainsString('the D-08 recovery copy', $withoutReason['detail']);
+
+        $withReason = $this->gate('credential_readiness', [
+            'recoveryKeyPresent' => false,
+            'stagingAcceptanceCoversRecovery' => true,
+        ] + $this->signedAcceptance(), ReleaseGates::TARGET_STAGING);
+
+        self::assertSame('met', $withReason['state']);
+        self::assertStringContainsString('Production deployment remains out of scope', $withReason['detail']);
+    }
+
+    /**
+     * A signed record for the seven real gaps, plus the reason staging may run without the recovery copy.
+     *
+     * @return array<string, mixed>
+     */
+    private function signedAcceptance(): array
+    {
+        return [
+            'recoveryKeyPresent' => false,
+            'stagingAcceptance' => StagingCredentialAcceptance::VALID,
+            'stagingAcceptanceDetail' => '[VALID] Accepted by A Person on 2026-12-01, review by 2027-01-31.',
+            'stagingAcceptanceCovered' => [
+                'ADMIN_LOGIN',
+                'BACKUP_ENCRYPTION_KEY',
+                'DB_PASSWORD',
+                'NOTIFY_BREVO_API_KEY',
+                'NOTIFY_HTTP_TOKEN',
+                'PANEL_PASSWORD',
+                'STAGING_BASIC_AUTH',
+            ],
+            'stagingAcceptanceCoversRecovery' => true,
+        ];
     }
 
     public function testAGateCannotBeMetByAnEmptyRegister(): void

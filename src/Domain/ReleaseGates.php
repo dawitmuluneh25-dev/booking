@@ -36,6 +36,19 @@ final class ReleaseGates
 
     public const OPEN = 'open';
 
+    /** The target whose answer matters: every rotation on record, or the row is not met. */
+    public const TARGET_PRODUCTION = 'production';
+
+    /**
+     * A named, narrower target.
+     *
+     * Staging may run on a partial credential state, but only when somebody has committed a record that
+     * says which gaps they accepted, why, and until when — `database/operations/staging-credential-acceptance.php`.
+     * The acceptance is a human artefact; nothing in this class can write it. That is the line §3.3 draws,
+     * and it is why this is a target rather than a flag that relaxes the production answer.
+     */
+    public const TARGET_STAGING = 'staging';
+
     /**
      * §3.2, transcribed. The order is the record's order, and the strings are the record's strings:
      * a report that renames a gate is a report nobody can check against the decision.
@@ -87,8 +100,27 @@ final class ReleaseGates
         ],
     ];
 
-    public function __construct(private readonly ReleaseGateFacts $facts)
+    public function __construct(
+        private readonly ReleaseGateFacts $facts,
+        private readonly string $target = self::TARGET_PRODUCTION,
+    ) {
+    }
+
+    /**
+     * Which question is being answered.
+     *
+     * Defaulting to production is deliberate. A caller that forgets to say otherwise gets the strict
+     * answer, so a staging acceptance can never make a production assessment look green by omission —
+     * the failure mode that turns every temporary exception into a permanent one.
+     */
+    public function target(): string
     {
+        return $this->target;
+    }
+
+    public function isProduction(): bool
+    {
+        return $this->target === self::TARGET_PRODUCTION;
     }
 
     /**
@@ -353,7 +385,16 @@ final class ReleaseGates
         ];
     }
 
-    /** @return array{state: string, detail: string} */
+    /**
+     * The credential gate, asked twice: once for production, once — separately — for staging.
+     *
+     * The production answer is computed first and is unaffected by any staging record. `$this->target`
+     * only ever narrows the question; it cannot widen what counts as evidence, because the three lists
+     * it reasons about (`credentialsUnrotated`, `credentialsUncustodied`, `credentialsOverdue`) are
+     * facts from the register, not permissions.
+     *
+     * @return array{state: string, detail: string}
+     */
     private function credentialReadiness(): array
     {
         $facts = $this->facts;
@@ -365,16 +406,29 @@ final class ReleaseGates
             ];
         }
 
-        $gaps = [];
-
-        if ($facts->credentialsWithRotation < $facts->credentialsTotal) {
-            $gaps[] = ($facts->credentialsTotal - $facts->credentialsWithRotation)
-                . ' with no rotation on record';
+        // A rotation date in the future, or an interval that has lapsed, is not a provenance gap
+        // somebody can accept on another person's behalf. It is wrong data or a missed rotation, and
+        // forgiving it for staging would make the register uncomputable rather than merely incomplete.
+        if ($facts->credentialsOverdue !== []) {
+            return [
+                'state' => self::PARTIAL,
+                'detail' => 'The register is internally wrong or overdue for '
+                    . $this->keys($facts->credentialsOverdue) . '. That is not a staging trade-off: a future'
+                    . ' rotation date is a typo, and a lapsed interval is a rotation that was due and was'
+                    . ' not done. Fix the date or perform the rotation; no acceptance covers these.',
+            ];
         }
 
-        if ($facts->credentialsWithCustodian < $facts->credentialsTotal) {
-            $gaps[] = ($facts->credentialsTotal - $facts->credentialsWithCustodian)
-                . ' with no named custodian';
+        $unowned = $facts->credentialsUncustodied;
+        $unrotated = $facts->credentialsUnrotated;
+        $gaps = [];
+
+        if ($unrotated !== []) {
+            $gaps[] = count($unrotated) . ' with no rotation on record';
+        }
+
+        if ($unowned !== []) {
+            $gaps[] = count($unowned) . ' with no named custodian';
         }
 
         if (!$facts->recoveryKeyPresent) {
@@ -389,11 +443,107 @@ final class ReleaseGates
             ];
         }
 
+        if ($this->target === self::TARGET_STAGING) {
+            return $this->stagingCredentialReadiness($unowned, $unrotated, $gaps);
+        }
+
         return [
             'state' => self::PARTIAL,
             'detail' => 'The register and the rotation procedures exist (' . $facts->credentialsTotal
                 . ' credentials), so the inventory half of this gate is met. Outstanding: '
                 . implode('; ', $gaps) . '. Under D-10 the panel password is already an exposure event.',
         ];
+    }
+
+    /**
+     * The staging answer: `met` only when a signed, dated, in-window record accepts exactly the gaps
+     * that remain — and never for production.
+     *
+     * Three things this function refuses to accept, each for a stated reason:
+     *
+     *   - **An unowned secret.** A gap in provenance is a fact about a past act that cannot now be
+     *     reconstructed. A gap in custody is a present one: nobody is answerable for the secret today.
+     *     Staging can trade away the first; trading away the second is how a staging-only login becomes
+     *     an unowned account.
+     *   - **A key the record does not name.** Coverage is enumerated. If a credential appears in the
+     *     register after the acceptance was written, it is not covered, and the gate drops back until
+     *     somebody looks at it. Consent to a list is not consent to whatever is added later.
+     *   - **An expired record.** The `review_by` date is the mechanism that stops the exception outliving
+     *     the reason for it.
+     *
+     * @param list<string> $unowned
+     * @param list<string> $unrotated
+     * @param list<string> $gaps
+     *
+     * @return array{state: string, detail: string}
+     */
+    private function stagingCredentialReadiness(array $unowned, array $unrotated, array $gaps): array
+    {
+        $facts = $this->facts;
+        $record = $facts->stagingAcceptance;
+        $detail = $facts->stagingAcceptanceDetail ?? 'No staging acceptance record could be read.';
+
+        if ($unowned !== []) {
+            return [
+                'state' => self::PARTIAL,
+                'detail' => 'Staging cannot accept an unowned secret: ' . $this->keys($unowned)
+                    . ' name no custodian. A rotation that never happened is a fact about the past; a'
+                    . ' secret nobody holds is a gap today, and no acceptance record can close it.'
+                    . ' Outstanding: ' . implode('; ', $gaps) . '.',
+            ];
+        }
+
+        if ($record !== \App\Support\StagingCredentialAcceptance::VALID) {
+            return [
+                'state' => self::PARTIAL,
+                'detail' => 'Staging is held to the production rule. Outstanding: ' . implode('; ', $gaps)
+                    . '. ' . $detail,
+            ];
+        }
+
+        $uncovered = [];
+
+        foreach ($unrotated as $key) {
+            if (!$this->acceptsKey($key)) {
+                $uncovered[] = $key;
+            }
+        }
+
+        // The recovery copy is a gap of its own: it is not a credential in the register, so naming every
+        // credential does not name it. The record has to say why staging may run without one.
+        if (!$facts->recoveryKeyPresent && !$facts->stagingAcceptanceCoversRecovery) {
+            $uncovered[] = 'the D-08 recovery copy';
+        }
+
+        if ($uncovered === []) {
+            return [
+                'state' => self::MET,
+                'detail' => 'Met for staging only. ' . $facts->credentialsTotal . ' credentials are'
+                    . ' registered, ' . count($unrotated) . ' of them unrotated and accepted for staging by'
+                    . ' a committed record (' . $detail . '). This is not a production result: the same'
+                    . ' register assessed for production stays partial until each rotation has a date.'
+                    . ' Production deployment remains out of scope.',
+            ];
+        }
+
+        return [
+            'state' => self::PARTIAL,
+            'detail' => 'The staging acceptance does not cover ' . implode(', ', $uncovered)
+                . '. Coverage is enumerated rather than wildcarded, so a credential the record does not'
+                . ' name is not accepted — including one added to the register after it was signed.'
+                . ' ' . $detail,
+        ];
+    }
+
+    /** Whether the committed staging acceptance names this credential. */
+    private function acceptsKey(string $key): bool
+    {
+        return in_array($key, $this->facts->stagingAcceptanceCovered, true);
+    }
+
+    /** @param list<string> $keys */
+    private function keys(array $keys): string
+    {
+        return implode(', ', $keys);
     }
 }
