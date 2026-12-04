@@ -114,16 +114,6 @@ jobs:
             }
             END { exit bad }'
 
-      # R-06's control flow, without a host. The deploy script must stop at the checksum, at the
-      # gates, and at a failing migration, and must not move `current` in any of those cases; a
-      # good release must move it, and a rollback must put it back. The rehearsal on staging proves
-      # the deployment itself; this proves that a change which reordered the steps — publishing
-      # before migrating, moving the symlink before smoke — fails here rather than during a release.
-      #
-      # It runs here because it needs a POSIX filesystem: symlinks and `rm -rf` inside a temp tree.
-      - name: Rehearse the deploy script against stubs
-        run: bash deploy/tests/rehearsal-selftest.sh
-
       # The runtime has no third-party dependencies, and `composer audit --no-dev` treats that as an
       # error rather than as an empty result: it exits 1 with "No installed packages found". The
       # first step therefore guards on the package list instead of assuming the audit is a no-op,
@@ -166,6 +156,23 @@ jobs:
       # run red with a runner warning. Linux has it, so the gate enforces the bound.
       - name: Tests (a skipped test fails the build)
         run: composer test -- --fail-on-skipped --enforce-time-limit
+
+      # Last, and deliberately: it used to run before the audits, the analyser and the suite, so its own
+      # failure skipped every step after it — and `main` sat red on this step while `phpstan`, `phpcs`
+      # and 1,433 tests were never executed, which is how a harness defect came to hide two real
+      # checks. Cheap and certain first, expensive last; the order that shipped was the reverse.
+      #
+      # R-06's control flow, without a host. The deploy script must stop at the checksum, at the
+      # gates, and at a failing migration, and must not move `current` in any of those cases; a
+      # good release must move it, and a rollback must put it back. The rehearsal on staging proves
+      # the deployment itself; this proves that a change which reordered the steps — publishing
+      # before migrating, moving the symlink before smoke — fails here rather than during a release.
+      #
+      # It runs in this job because it needs a POSIX filesystem: symlinks and `rm -rf` inside a temp
+      # tree. That is also why it cannot be judged on the Windows workstation, where `ln -s` is
+      # refused outright and nine of its assertions cannot pass — this step is their only judge.
+      - name: Rehearse the deploy script against stubs
+        run: bash deploy/tests/rehearsal-selftest.sh
 
   # The production host runs MariaDB 10.11, not MySQL 8. The two engines disagree on
   # real DDL: `ALTER TABLE ... DROP CHECK` is MySQL-only and MariaDB requires
