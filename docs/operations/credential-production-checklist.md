@@ -26,7 +26,7 @@ against rather than a sentence waiting on one:
 |---|---|
 | Production host | `uk-shared01.dapanel.net`, DirectAdmin account `hakimevx`, domain `booking.hakimerad.com` |
 | What serves there today | a static marketing page dated 6 November. **Replacing it is intended**, not a migration to be avoided |
-| Database | `hakimevx_booking`, with a runtime user that holds **no DDL rights** |
+| Database | `hakimevx_booking`, with the panel-created user of the same name. It reaches only that schema; `SHOW GRANTS FOR CURRENT_USER()` is the check, and step 0 of `production-cutover.md` |
 | When production's credentials are dated | at the cutover, from the values that are issued then — none of them is a rotation of a value already in service |
 
 So the gate's question now has a subject. What it does not have is an application: measured read-only on

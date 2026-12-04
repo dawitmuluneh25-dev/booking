@@ -36,7 +36,7 @@ workstation:
 | Host | `uk-shared01.dapanel.net`, DirectAdmin account `hakimevx` |
 | Application root | `/home/hakimevx/domains/booking.hakimerad.com` |
 | Database | `hakimevx_booking` |
-| Runtime database user | holds **no DDL rights**. Migrations are run by a separate, privileged act; the user the application connects as cannot alter a schema |
+| Runtime database user | `hakimevx_booking`, created by the panel together with the database (one user per database — `host-accounts.md` §Database users). It reaches **only its own schema**: no other database on the account, and no server-level right such as `CREATE DATABASE`. Migrations run as this user, so it necessarily holds DDL *inside* `hakimevx_booking`; `SHOW GRANTS FOR CURRENT_USER()` settles the exact list, and it is step 0 of `production-cutover.md` |
 | What serves there today | a static marketing page dated 6 November. **Replacing it is intended** |
 
 That last row is the one worth stating: "production" was previously a domain name pointing at a
