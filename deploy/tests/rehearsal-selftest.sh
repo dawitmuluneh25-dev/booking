@@ -138,13 +138,24 @@ new_host() {
     local host="$1"
 
     mkdir -p "$host/var/logs" "$host/public_html" "$host/releases/20260101-000000/public" \
-        "$host/releases/20260101-000000/bin"
+        "$host/releases/20260101-000000/bin" "$host/releases/20260101-000000/vendor" \
+        "$host/releases/20260101-000001-nopkg/public" "$host/releases/20260101-000001-nopkg/bin"
 
     printf 'APP_ENV=staging\nAPP_NAME=selftest\n' > "$host/.env"
     printf '<?php // pre-adoption entry point\n' > "$host/public_html/index.php"
     printf 'BASIC\n' > "$host/public_html/.htaccess"
     printf '<?php // release entry point\n' > "$host/releases/20260101-000000/public/index.php"
     printf '#!/bin/sh\n' > "$host/releases/20260101-000000/bin/console"
+    # vendor/autoload.php is part of what makes a directory a release, not an optimisation: adoption
+    # refuses to point `current` at a tree that would fatal on every request. This fixture did not
+    # carry it, so it described a host that could not exist — and case 0 went red on 4 December when
+    # that rule was added to adopt-current-layout.sh (`is_complete`).
+    printf '<?php // composed dependencies\n' > "$host/releases/20260101-000000/vendor/autoload.php"
+
+    # The same directory without it: extracted, never composed. Adoption must skip it by name rather
+    # than pick it because it is newer.
+    printf '<?php // release entry point\n' > "$host/releases/20260101-000001-nopkg/public/index.php"
+    printf '#!/bin/sh\n' > "$host/releases/20260101-000001-nopkg/bin/console"
 
     # A release artifact: public/index.php and bin/console are the two things deploy.sh insists on.
     local src="$host/.artifact"
@@ -194,6 +205,7 @@ expect_contains "$OUT" "--check: nothing changed" "check mode reports and change
 expect_eq "$(current_of "$H")" "none" "--check did not create the symlink"
 
 OUT=$(APP_DIR="$H" bash "$DEPLOY_DIR/adopt-current-layout.sh" 2>&1)
+expect_contains "$OUT" "skip: 20260101-000001-nopkg" "a directory without vendor/autoload.php is skipped by name, not adopted for being newest"
 expect_contains "$OUT" "ADOPTED 20260101-000000" "adoption names the release it adopted"
 expect_eq "$(current_of "$H")" "$H/releases/20260101-000000" "current points at the existing release"
 if cmp -s "$H/public_html/index.php" "$DEPLOY_DIR/entrypoint.php"; then
