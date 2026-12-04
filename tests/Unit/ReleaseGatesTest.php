@@ -95,6 +95,11 @@ final class ReleaseGatesTest extends TestCase
         $deferredCredentials = is_array($rawDeferred)
             ? array_values(array_filter($rawDeferred, static fn (mixed $entry): bool => is_string($entry)))
             : [];
+        $rawEnded = $merged['credentialsDeferralEnded'] ?? [];
+        /** @var list<string> $endedDeferrals */
+        $endedDeferrals = is_array($rawEnded)
+            ? array_values(array_filter($rawEnded, static fn (mixed $entry): bool => is_string($entry)))
+            : [];
 
         $total = $count($merged['credentialsTotal']);
 
@@ -119,6 +124,7 @@ final class ReleaseGatesTest extends TestCase
             credentialsUncustodied: $uncustodied,
             credentialsOverdue: $overdueRotations,
             credentialsDeferred: $deferredCredentials,
+            credentialsDeferralEnded: $endedDeferrals,
             stagingAcceptance: is_string($merged['stagingAcceptance']) ? $merged['stagingAcceptance'] : null,
             stagingAcceptanceDetail: is_string($merged['stagingAcceptanceDetail'])
                 ? $merged['stagingAcceptanceDetail']
@@ -403,6 +409,25 @@ final class ReleaseGatesTest extends TestCase
         self::assertStringContainsString('not counted above', $gate['detail']);
         self::assertStringContainsString('NOTIFY_BREVO_API_KEY', $gate['detail']);
         self::assertStringContainsString('2027-03-04', $gate['detail'], 'the deferral carries its own expiry');
+    }
+
+    /**
+     * A deferral that ended on its own condition is counted again, and the setting that ended it is
+     * named. The credential appears in both sentences otherwise: once as "not counted" and once in the
+     * tally, which reads as double-counting unless the reason is given.
+     */
+    public function testAnEndedDeferralIsCountedAgainAndSaysWhichSettingEndedIt(): void
+    {
+        $gate = $this->gate('credential_readiness', [
+            'credentialsUnrotated' => ['DB_PASSWORD', 'NOTIFY_BREVO_API_KEY'],
+            'credentialsDeferralEnded' => ['NOTIFY_BREVO_API_KEY (NOTIFY_DRIVER=brevo)'],
+        ]);
+
+        self::assertSame('partial', $gate['state']);
+        self::assertStringContainsString('2 with no rotation or issue date on record', $gate['detail']);
+        self::assertStringContainsString('A deferral has ended and is counted again', $gate['detail']);
+        self::assertStringContainsString('NOTIFY_DRIVER=brevo', $gate['detail']);
+        self::assertStringNotContainsString('not counted above', $gate['detail']);
     }
 
     /** And nothing deferred means no sentence: a gate that always says "0 deferred" trains the eye off it. */

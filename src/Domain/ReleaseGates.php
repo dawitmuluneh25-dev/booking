@@ -497,6 +497,7 @@ final class ReleaseGates
             'detail' => 'The register and the rotation procedures exist (' . $facts->credentialsTotal
                 . ' credentials), so the inventory half of this gate is met. Outstanding: '
                 . implode('; ', $gaps) . '.' . $this->deferredSentence($facts->credentialsDeferred)
+                . $this->deferralEndedSentence($facts->credentialsDeferralEnded)
                 . ' Under D-10 the panel password is already an exposure event.',
         ];
     }
@@ -611,5 +612,24 @@ final class ReleaseGates
         return ' Deliberately out of service and not counted above: ' . implode('; ', $deferred)
             . '. Each one returns to the count on its review date, so the deferral cannot outlive the'
             . ' reason for it.';
+    }
+
+    /**
+     * The sentence for a deferral that has already ended on its own condition.
+     *
+     * Worth a sentence of its own rather than a silent extra row: the reader's previous report said
+     * this credential was out of service, and this one counts it. The setting that changed is the
+     * whole explanation, and it also tells the operator what to undo if the change was a mistake.
+     *
+     * @param list<string> $ended
+     */
+    private function deferralEndedSentence(array $ended): string
+    {
+        if ($ended === []) {
+            return '';
+        }
+
+        return ' A deferral has ended and is counted again: ' . implode('; ', $ended)
+            . ' — the secret is in service, so it needs a date like any other.';
     }
 }

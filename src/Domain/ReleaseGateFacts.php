@@ -83,6 +83,15 @@ final readonly class ReleaseGateFacts
          * @var list<string>
          */
         public array $credentialsDeferred = [],
+        /**
+         * Deferrals whose own `ends_when` condition has come true, as `KEY (SETTING=value)`. These are
+         * back in `credentialsUnrotated` — the secret is in service, so it is a gap again — and this
+         * list exists so the gate can say which setting ended the deferral rather than reporting an
+         * unexplained extra row.
+         *
+         * @var list<string>
+         */
+        public array $credentialsDeferralEnded = [],
         /** `StagingCredentialAcceptance::*`; null when no record could be read. */
         public ?string $stagingAcceptance = null,
         public ?string $stagingAcceptanceDetail = null,

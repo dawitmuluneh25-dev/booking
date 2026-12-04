@@ -56,12 +56,28 @@ Nothing in the code forces the question: `notify:preflight` refuses `log` in pro
 either value deploys. The credential register defers `NOTIFY_BREVO_API_KEY` on the basis of the second
 record, with a review date, and prints the row by name on every gate run rather than hiding it.
 
-**Resolve it before the cutover, in one commit.** If `NOTIFY_DRIVER=brevo` is what production's `.env`
-will carry, then a Brevo key *is* in service on day one: delete the `deferred` block from the register
-entry and record `issued_on` for the day the key was issued. If the bridge is the transport, correct the
-`brevo` row above so the two records stop disagreeing. What must not happen is a deferral standing while
-production sends mail through the provider it deferred — that is the one way this register could say
-something false about production.
+**The register no longer depends on somebody remembering this.** The deferral names the setting that ends
+it —
+
+```php
+'ends_when' => ['NOTIFY_DRIVER' => 'brevo'],
+```
+
+— and `release:gates` reads that setting on every run. The day production's `.env` carries
+`NOTIFY_DRIVER=brevo`, the deferral ends by itself: `NOTIFY_BREVO_API_KEY` returns to the outstanding
+count and the gate says which setting did it. So both outcomes are already safe:
+
+| What production ships | What happens on the first gate run after it |
+|---|---|
+| `NOTIFY_DRIVER=http` (the bridge) | the deferral stands, and lapses on 2027-03-04 if nobody revisits it |
+| `NOTIFY_DRIVER=brevo` | the deferral ends, the key is counted as a gap, and the gate asks for its date |
+
+What still needs a person is the tidying, not the truth: if `brevo` ships, record `issued_on` for the day
+the key was issued and delete the `deferred` block in the same commit that sets the driver. If the bridge
+is the transport, correct the `brevo` row in the D-13 table above so two records stop disagreeing about
+the same fact. A deferral standing while production sends through the provider it deferred is the one way
+this register could say something false about production, and it is now closed by code rather than by a
+paragraph requiring a future commit.
 
 ### How to confirm, rather than assume
 

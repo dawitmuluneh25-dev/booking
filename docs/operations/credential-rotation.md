@@ -225,11 +225,15 @@ workstation change and filed it as a production fact.
 
 **`NOTIFY_BREVO_API_KEY` is deferred, not outstanding.** D-09 adopted the notification bridge
 (`NOTIFY_DRIVER=http`), so production sends nothing through Brevo and no value is in service to rotate.
-The register entry carries a `deferred` block — the decision, the reason, and a review date of
-2027-03-04 — and `release:gates` names the row while leaving it out of the count. The review date is the
-control: on that day the deferral lapses by itself, the row is an ordinary rotation gap again, and
-`--require-recorded` fails on it. A deferral that could not lapse would be the override flag §3.3 of the
-decision record forbids, wearing a different name.
+The register entry carries a `deferred` block — the decision, the reason, a review date of 2027-03-04 and
+`'ends_when' => ['NOTIFY_DRIVER' => 'brevo']` — and `release:gates` names the row while leaving it out of
+the count. There are two expiries and they are both mechanical: the review date ends the deferral on the
+calendar, and `ends_when` ends it the moment the setting it watches takes a value that puts the secret
+back in service. The gate reads that setting on every run, so a cutover that ships `brevo` returns the
+key to the outstanding count on the same run that sets it — no review date to wait for, no memory
+required. A deferral that could not lapse would be the override flag §3.3 of the decision record forbids,
+wearing a different name; one that lapses only on a date somebody has to remember is the same flag with a
+longer fuse.
 
 **The panel password is rotated after the cutover, knowingly.** It is still an exposure event: the value
 has been in a chat transcript and a plaintext file since 18 November, and it guards the DirectAdmin login

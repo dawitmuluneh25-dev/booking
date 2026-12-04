@@ -855,6 +855,9 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
     // to say which secret was left out of it and under what authority. A number that drops without a
     // name attached is how a gap becomes invisible.
     $deferred = [];
+    // Deferrals whose own condition has come true: counted again, and named with the setting that
+    // ended them. Empty on most runs, which is why the gate prints the sentence only when it is not.
+    $deferralEnded = [];
     $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
     $registerPath = $config->root('database/operations/credential-inventory.php');
 
@@ -874,8 +877,29 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
             } elseif ($entry['issued_on'] !== null) {
                 $credentials['issued']++;
             } elseif ($entry['deferred'] !== null) {
-                $deferred[] = $entry['key'] . ' (' . $entry['deferred']['decision'] . ', review by '
-                    . $entry['deferred']['review_by'] . ')';
+                // A deferral is honoured only while nothing uses the secret. The register names the
+                // setting that ends it, this reads that setting, and a deferral whose condition has
+                // come true is counted as the gap it now is — on the run that sets the value, not on
+                // the review date up to three months later. `release:gates` runs before the migrate on
+                // every deploy, so this is the moment somebody sets NOTIFY_DRIVER.
+                $conditions = [];
+
+                foreach (array_keys($entry['deferred']['ends_when']) as $setting) {
+                    $conditions[$setting] = (string) \App\Bootstrap\Env::get($setting, '');
+                }
+
+                if (\App\Support\CredentialInventory::deferralEnded($entry['deferred'], $conditions)) {
+                    $unrotated[] = $entry['key'];
+                    $deferralEnded[] = $entry['key'] . ' ('
+                        . implode(', ', array_map(
+                            static fn (string $k, string $v): string => $k . '=' . $v,
+                            array_keys($conditions),
+                            array_values($conditions),
+                        )) . ')';
+                } else {
+                    $deferred[] = $entry['key'] . ' (' . $entry['deferred']['decision'] . ', review by '
+                        . $entry['deferred']['review_by'] . ')';
+                }
             } else {
                 $unrotated[] = $entry['key'];
             }
@@ -961,6 +985,7 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
         credentialsUncustodied: $uncustodied,
         credentialsOverdue: $overdue,
         credentialsDeferred: $deferred,
+        credentialsDeferralEnded: $deferralEnded,
         stagingAcceptance: $acceptance->state,
         stagingAcceptanceDetail: $acceptance->summary(),
         stagingAcceptanceCovered: $acceptance->covered,

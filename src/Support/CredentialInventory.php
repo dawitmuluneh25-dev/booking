@@ -75,7 +75,12 @@ final class CredentialInventory
      *     rotated_on: ?string,
      *     issued_on: ?string,
      *     rotation_requested_on: ?string,
-     *     deferred: ?array{decision: string, reason: string, review_by: string}
+     *     deferred: ?array{
+ *         decision: string,
+ *         reason: string,
+ *         review_by: string,
+ *         ends_when: array<string, string>
+ *     }
      * }>
      */
     private array $credentials = [];
@@ -184,7 +189,12 @@ final class CredentialInventory
      *     rotated_on: ?string,
      *     issued_on: ?string,
      *     rotation_requested_on: ?string,
-     *     deferred: ?array{decision: string, reason: string, review_by: string}
+     *     deferred: ?array{
+ *         decision: string,
+ *         reason: string,
+ *         review_by: string,
+ *         ends_when: array<string, string>
+ *     }
      * }>
      */
     public function credentials(): array
@@ -338,7 +348,12 @@ final class CredentialInventory
      *     rotated_on: ?string,
      *     issued_on: ?string,
      *     rotation_requested_on: ?string,
-     *     deferred: ?array{decision: string, reason: string, review_by: string}
+     *     deferred: ?array{
+ *         decision: string,
+ *         reason: string,
+ *         review_by: string,
+ *         ends_when: array<string, string>
+ *     }
      * } $entry
      * @param list<string> $configured
      *
@@ -441,7 +456,12 @@ final class CredentialInventory
      *     rotated_on: ?string,
      *     issued_on: ?string,
      *     rotation_requested_on: ?string,
-     *     deferred: ?array{decision: string, reason: string, review_by: string}
+     *     deferred: ?array{
+ *         decision: string,
+ *         reason: string,
+ *         review_by: string,
+ *         ends_when: array<string, string>
+ *     }
      * } $entry
      *
      * @return array{
@@ -560,7 +580,12 @@ final class CredentialInventory
      *     rotated_on: ?string,
      *     issued_on: ?string,
      *     rotation_requested_on: ?string,
-     *     deferred: ?array{decision: string, reason: string, review_by: string}
+     *     deferred: ?array{
+ *         decision: string,
+ *         reason: string,
+ *         review_by: string,
+ *         ends_when: array<string, string>
+ *     }
      * }
      */
     private static function normalise(array $entry): array
@@ -593,26 +618,65 @@ final class CredentialInventory
     }
 
     /**
-     * A deferral, reduced to the three things it must say.
+     * A deferral, reduced to what it must say.
      *
      * Coerced rather than cast: a heading typo in a register entry should produce a blank that the
      * validator refuses, not a value that reads as a decision somebody made.
      *
      * @param array<mixed> $deferred
      *
-     * @return array{decision: string, reason: string, review_by: string}
+     * @return array{decision: string, reason: string, review_by: string, ends_when: array<string, string>}
      */
     private static function normaliseDeferred(array $deferred): array
     {
         $decision = $deferred['decision'] ?? null;
         $reason = $deferred['reason'] ?? null;
         $reviewBy = $deferred['review_by'] ?? null;
+        $endsWhen = $deferred['ends_when'] ?? [];
+
+        /** @var array<string, string> $conditions */
+        $conditions = [];
+
+        if (is_array($endsWhen)) {
+            foreach ($endsWhen as $key => $value) {
+                // A malformed condition is kept as a blank rather than dropped: dropping it would
+                // silently leave a deferral that can only end on its review date, which is the weaker
+                // of the two controls and not what the entry asked for.
+                if (is_string($key) && trim($key) !== '') {
+                    $conditions[$key] = is_string($value) ? $value : '';
+                }
+            }
+        }
 
         return [
             'decision' => is_string($decision) ? $decision : '',
             'reason' => is_string($reason) ? $reason : '',
             'review_by' => is_string($reviewBy) ? $reviewBy : '',
+            'ends_when' => $conditions,
         ];
+    }
+
+    /**
+     * Whether a deferral has ended because the setting it depends on now puts the secret back in use.
+     *
+     * The review date is a calendar promise; this is the mechanical one. A secret deferred because
+     * nothing reads it stops being deferred the moment something does, and that is a fact the
+     * environment can answer on the day — it should not wait up to three months for somebody to
+     * remember. Without this, a deferral could stand while production sent mail through the very
+     * provider it deferred, which is the one way an honest register states something false.
+     *
+     * @param array{decision: string, reason: string, review_by: string, ends_when: array<string, string>} $deferred
+     * @param array<string, string> $settings current values, keyed by the settings the deferral names
+     */
+    public static function deferralEnded(array $deferred, array $settings): bool
+    {
+        foreach ($deferred['ends_when'] as $key => $value) {
+            if (strtolower(trim($settings[$key] ?? '')) === strtolower(trim($value))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -627,7 +691,12 @@ final class CredentialInventory
      *     rotated_on: ?string,
      *     issued_on: ?string,
      *     rotation_requested_on: ?string,
-     *     deferred: ?array{decision: string, reason: string, review_by: string}
+     *     deferred: ?array{
+ *         decision: string,
+ *         reason: string,
+ *         review_by: string,
+ *         ends_when: array<string, string>
+ *     }
      * } $entry
      */
     private function assertEntryIsWellFormed(array $entry): void
@@ -721,6 +790,19 @@ final class CredentialInventory
             }
 
             self::today($entry['deferred']['review_by']);
+
+            // `ends_when` is the mechanical half of the same control: the setting whose value puts the
+            // secret back into service. A condition with no value is a deferral that would never end on
+            // the fact it was supposed to watch.
+            foreach ($entry['deferred']['ends_when'] as $setting => $value) {
+                if (trim($value) === '') {
+                    throw new InvalidArgumentException(
+                        $entry['key'] . ': deferred until ' . $setting . ' is blank, which is not a state'
+                        . ' the setting can be in. Name the value that puts the secret back into service,'
+                        . ' or drop the condition and let the review date be the only expiry.'
+                    );
+                }
+            }
         }
 
         // A request is a date, not a promise: the same parse, so an impossible one is refused here

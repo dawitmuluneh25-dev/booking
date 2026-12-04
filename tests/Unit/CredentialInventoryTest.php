@@ -331,6 +331,48 @@ final class CredentialInventoryTest extends TestCase
         ])]);
     }
 
+    /**
+     * The mechanical expiry: the deferral watches the setting that puts the secret back in use.
+     *
+     * The review date is a promise kept by a person. This is the same control kept by the machine, and
+     * it matters because the register's most likely failure is a deferral standing while production
+     * sends through the provider it deferred — a report that is confidently wrong rather than one that
+     * is late.
+     */
+    public function testADeferralEndsWhenTheSettingItWatchesTakesItsValue(): void
+    {
+        $deferred = [
+            'decision' => 'D-09',
+            'reason' => 'out of service',
+            'review_by' => '2027-03-04',
+            'ends_when' => ['NOTIFY_DRIVER' => 'brevo'],
+        ];
+
+        self::assertFalse(CredentialInventory::deferralEnded($deferred, ['NOTIFY_DRIVER' => 'http']));
+        self::assertFalse(CredentialInventory::deferralEnded($deferred, ['NOTIFY_DRIVER' => 'log']));
+        self::assertFalse(CredentialInventory::deferralEnded($deferred, []), 'an unset setting matches nothing');
+        self::assertTrue(CredentialInventory::deferralEnded($deferred, ['NOTIFY_DRIVER' => 'brevo']));
+        self::assertTrue(
+            CredentialInventory::deferralEnded($deferred, ['NOTIFY_DRIVER' => ' BREVO ']),
+            'the comparison is trimmed and case-insensitive, like every other driver read'
+        );
+    }
+
+    /** A deferral that exists only to be looked at again in three months is the weaker of the two controls. */
+    public function testADeferralConditionWithNoValueIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->inventory([$this->entry([
+            'deferred' => [
+                'decision' => 'D-09',
+                'reason' => 'out of service',
+                'review_by' => '2027-03-04',
+                'ends_when' => ['NOTIFY_DRIVER' => ''],
+            ],
+        ])]);
+    }
+
     public function testADeferralWithNoReviewDateIsRefused(): void
     {
         $this->expectException(InvalidArgumentException::class);

@@ -119,6 +119,11 @@ return [
                 'reason' => 'no value is in service: the adopted path is the notification bridge'
                     . ' (NOTIFY_HTTP_TOKEN), and no Brevo key has been issued',
                 'review_by' => '2027-03-04',
+                // The mechanical half of the same control, and the one that matters if the cutover
+                // resolves the driver question the other way: `release:gates` reads this setting on
+                // every run, and the day NOTIFY_DRIVER=brevo is in the environment this row is an
+                // ordinary rotation gap again — no review date to wait for, no memory required.
+                'ends_when' => ['NOTIFY_DRIVER' => 'brevo'],
             ],
             'rotated_on' => null,
         ],
