@@ -96,19 +96,37 @@ the release host, the gate stays `partial` with seven rotations recorded.
 
 ---
 
-## 4. Order that costs least
+## 4. State on 4 December 2026, and the order that costs least
 
-The seven are independent, but they are not equally cheap, and two of them have lead times:
+The seven are independent, but they are not equally cheap, and they are not all the same kind of work. One
+is done, three are rotations of values that exist, one is a creation, and one is a decision about whether
+the credential should be on the list at all. That distinction matters more than the ordering: a checklist
+that calls all six "rotations" sends the operator looking for a provider key that was never issued.
 
-| Order | Credential | Why here |
-|---|---|---|
-| 1 | `PANEL_PASSWORD` | It is the open exposure event (S1/S2): the value has been in a chat transcript and a plaintext file since 18 November. Rotating it also rotates the FTPS account, which the third item needs. |
-| 2 | `STAGING_BASIC_AUTH` | Edited over FTPS, so it is easiest immediately after the panel password changed and the connection is open. Same custodian, same session. |
-| 3 | `DB_PASSWORD` | Needs a low-traffic window: the application must be redeployed with the new value. |
-| 4 | `ADMIN_LOGIN` | A database act with no hosting dependency; do it in the same window as the database password. |
-| 5 | `NOTIFY_HTTP_TOKEN` | Cheap once the bridge endpoint is reachable, and the 401 test needs a second call. |
-| 6 | `NOTIFY_BREVO_API_KEY` | Deferred by D-09 (`NOTIFY_PRODUCTION_APPROVED` gates production email). Rotate only if the key is still to be used; if Brevo is abandoned, the honest record is a register amendment, not a date. |
-| 7 | `BACKUP_ENCRYPTION_KEY` | Last, and only with §8 open in front of you. Archives written under the old key are unreadable once it is destroyed, so the old key is retained until every such archive has expired or been re-encrypted and verified. |
+| Order | Credential | Today | Custodian | What it actually needs |
+|---|---|---|---|---|
+| — | `STAGING_BASIC_AUTH` | **done 2026-12-03** | Bewnet | nothing; recorded, verified, and removed from the staging acceptance's coverage list |
+| 1 | `PANEL_PASSWORD` | in use, held outside this host | Bewnet | **the open exposure event.** The value has been in a chat transcript and a plaintext file since 18 November. One panel change, two surfaces: DirectAdmin sign-in *and* FTPS, which the deploy uploads over |
+| 2 | `DB_PASSWORD` | set in `.env` | Dawit Muluneh | a low-traffic window: rotate the user, put the new value in the environment, redeploy. Both `doctor` (`db-connect`) and `migrate:status` must pass after |
+| 3 | `ADMIN_LOGIN` | exists in the database | Dawit Muluneh | a database act with no hosting dependency — do it in the same window as the database password. Verify by signing in and reading the audit trail entry for that session |
+| 4 | `NOTIFY_HTTP_TOKEN` | **empty today** | Dawit Muluneh | this is a *creation*, not a rotation: the `http` bridge is the adopted path (D-09) and no token has been issued. Date it the day it is first put in service, not the day it is minted |
+| 5 | `NOTIFY_BREVO_API_KEY` | **empty and unused** — the driver is `log` | Dawit Muluneh | **a decision, not an action.** Brevo is deferred by D-09. Either record a date when a key is genuinely created, or amend the register to remove it. The gate cannot be closed by inventing a date for a key that does not exist, and it is the one place where the register asks for something no one intends to do |
+| 6 | `BACKUP_ENCRYPTION_KEY` | set; `interval_days` is null by design | Dawit Muluneh | last, and only with §8 of `credential-rotation.md` open. Archives written under the old key are unreadable once it is destroyed, so the old key is retained until every such archive has expired or has been re-encrypted and verified. Verify with `db:backup --require-encryption` then `db:restore-drill` |
+
+**Ordering logic.** The panel password goes first because it is the only item where the exposure has already
+happened, and because rotating it also rotates the FTPS account every later step needs. The database and
+admin credentials share one window because both want the application quiet. The token and the provider key
+come after because neither is an exposure today. The backup key goes last because it is the only rotation
+that can destroy evidence.
+
+**The one decision that changes the shape of this list.** Item 5 is not work. If Brevo stays deferred, the
+honest close is a register amendment naming the decision, which takes the count from six to five and
+removes a row that otherwise stays red forever for a reason no operator can fix. That amendment belongs to
+whoever owns D-09, and it should be made deliberately rather than by a date typed to satisfy a gate.
+
+**What is not on this list and still blocks the gate.** `BACKUP_RECOVERY_KEY_FILE` must point at a file that
+exists, and §10 of `credential-rotation.md` records that the current copy sits on the same host as the key
+it protects — recoverable from a file-level mistake, not a host-level one. No rotation closes it.
 
 ---
 
