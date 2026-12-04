@@ -44,10 +44,24 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-APP_DIR="${APP_DIR:-/home/hakimevx/domains/staging-booking.hakimerad.com}"
+
+# The domain directory this script lives in. It used to default to one specific domain's full path,
+# and on 4 December that default did real damage: the script was copied to the production domain and
+# run there, and it deployed to *staging* — extracted the release under staging/releases, took a
+# backup of the staging database, assessed the staging gates, and printed "not met for staging" to an
+# operator standing in the production directory. It failed safe only because the gates stopped it;
+# with the gates met it would have published to staging and reported success.
+#
+# A script that changes what serves must know where it is. SCRIPT_DIR is that knowledge, and it is
+# already used for entrypoint.php. APP_DIR stays overridable because the self-test supplies a
+# throwaway host, but the default no longer names anyone's environment.
+APP_DIR="${APP_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 PHP="${PHP:-/opt/alt/php83/usr/bin/php}"
 COMPOSER="${COMPOSER:-/usr/local/bin/composer}"
-URL="${URL:-https://staging-booking.hakimerad.com}"
+# No default. It comes from APP_URL in the environment being deployed to, so the URL under test is
+# the URL the application was built for. An explicit URL (the self-test's) is taken as given.
+URL="${URL:-}"
+URL_GIVEN="${URL:+yes}"
 KEEP_RELEASES="${KEEP_RELEASES:-5}"
 
 RELEASES="$APP_DIR/releases"
@@ -91,6 +105,37 @@ link_environment() {
     local dir="$1"
     ln -sfn "$APP_DIR/.env" "$dir/.env"
     ln -sfn "$APP_DIR/var" "$dir/var"
+}
+
+# The URL comes from the environment being deployed to, and is then checked against the directory this
+# script sits in. The check is not decoration: the damage on 4 December was a script that inferred one
+# fact (where to deploy) and was told another (what to smoke), and nothing compared the two. The same
+# mistake in the other direction — a copy of this file on the wrong domain — is what it catches.
+#
+# An explicitly supplied URL is taken as given, because the self-test runs against a throwaway host it
+# names itself. Everything else is read from the environment, and refused when it does not agree with
+# where the script is standing.
+resolve_url() {
+    [ -n "$URL" ] && return 0
+
+    [ -f "$APP_DIR/.env" ] || fail "no .env at $APP_DIR — nothing to read APP_URL from"
+
+    URL=$(sed -n 's/^APP_URL=//p' "$APP_DIR/.env" | head -1 | tr -d '"' | tr -d "'" | tr -d ' ')
+
+    case "$URL" in
+        https://?*) ;;
+        '') fail "APP_URL is empty in $APP_DIR/.env — smoke would have nothing to test" ;;
+        *) fail "APP_URL is $URL, not https — refusing to deploy a release and then smoke it over plain http" ;;
+    esac
+
+    HOST=${URL#https://}
+    HOST=${HOST%%/*}
+    DOMAIN=$(basename "$APP_DIR")
+
+    [ "$HOST" = "$DOMAIN" ] || [ "$HOST" = "www.$DOMAIN" ] || fail \
+        "this script is in $APP_DIR but APP_URL names $HOST — refusing to deploy a release to one domain while smoking another"
+
+    return 0
 }
 
 # The gate answer a deployment must satisfy is the answer for the environment it deploys *to*.
@@ -168,6 +213,7 @@ rollback() {
 [ $# -ge 1 ] || fail "usage: deploy.sh <release-id> <artifact.zip> <sha256> | deploy.sh --rollback <release-id>"
 if [ "$1" = "--rollback" ]; then
     [ $# -eq 2 ] || fail "usage: deploy.sh --rollback <release-id>"
+    resolve_url
     rollback "$2"
 fi
 
@@ -181,6 +227,13 @@ printf '%s' "$ID" | grep -Eq '^[A-Za-z0-9._-]+$' || fail "release id may only co
 
 [ -f "$ZIP" ] || fail "artifact not found: $ZIP"
 [ -f "$APP_DIR/.env" ] || fail "no .env at $APP_DIR — refusing to deploy blind"
+
+resolve_url
+
+# Printed because the failure this replaces was silent about it: the operator believed they were
+# deploying production and the script was working on staging. Two lines make that impossible to miss.
+echo "  app    $APP_DIR"
+echo "  url    $URL"
 
 mkdir -p "$RELEASES" "$APP_DIR/var/logs" "$APP_DIR/var/backups" "$APP_DIR/var/cache" "$APP_DIR/var/private-uploads" "$PUBLIC_HTML"
 

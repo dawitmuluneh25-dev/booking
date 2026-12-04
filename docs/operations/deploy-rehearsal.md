@@ -115,6 +115,15 @@ Then, per case, with `<id>` a fresh timestamp and `<zip>` the artifact:
 ./deploy.sh <id> <zip> <sha256>                          # cases 1-4
 ```
 
+**Run it from the domain directory it is meant to deploy to, and let it find its own paths.** It
+derives `APP_DIR` from the directory containing the script, reads `APP_URL` from that directory's
+`.env`, and refuses if the two name different hosts. Until 4 December it defaulted `APP_DIR` and `URL`
+to the staging paths, and a copy placed on the production domain deployed — and smoked, and assessed
+gates — for staging while the operator stood in production. It printed `not met for staging` to
+someone expecting a production answer, and the only reason nothing was published to the wrong domain
+was that the gates stopped it. If you do override `APP_DIR`, you are on your own: the script believes
+you.
+
 **Capture for each case:** the full stdout, `readlink current` before and after, and the last lines of
 `var/logs/deployments.log`. The log is the durable record: `deploy`, `rollback`, `id`, `sha256`,
 `operator` and `result` are appended by the script itself, so the evidence does not depend on anyone
