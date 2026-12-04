@@ -4,6 +4,13 @@
 deployment is out of scope for this document and for this work.
 **Release DoD rows it closes:** #8 (a broken artifact aborts safely) and #9 (rollback restores service).
 
+**Status, 4 December 2026: #8 is evidenced for the artifact path and the gate path; #9 is not evidenced.**
+Cases 1 and 4 ran against staging with captured results (§6). Cases 2 and 3 did not run, because staging
+fails five of the seven gates for reasons that are facts about a service rather than about this script, and
+the rehearsal stops there by design. The three findings the attempt produced — a gate fatal on a schema
+behind the code, a database ten migrations behind with nothing saying so, and a retention flag absent from
+a live `.env` — are in §6.2 and are worth more than the cases that did not run.
+
 The plan says the rehearsal must be proven *before* any gate-closing conversation, because it is the
 only remaining item engineering can complete without the owners. This document is the procedure, the
 evidence format, and an honest statement of what has and has not been run.
@@ -134,36 +141,48 @@ change is a red build rather than a discovery.
 
 ---
 
-## 6. State on 3 December 2026
+## 6. State on 4 December 2026
 
-| Case | State | Why |
+The rehearsal ran. Two of the five cases are evidenced, three are not, and the reason is not the one this
+document predicted a day earlier.
+
+| Case | State | What happened |
 |---|---|---|
-| 0 adoption | **attempted on staging, reverted** — see §6.1 | no servable release exists yet on that host |
-| 1 corrupt artifact | runnable | stops before any credential or gate is consulted |
-| 2 migration fails | **runnable now** | the staging acceptance was signed on 3 December, so the gates step no longer stops the deploy first |
-| 3 good release + rollback | **runnable now** | same unblocking; needs a first real release to roll back *from* |
-| 4 unmet gates | **must be provoked deliberately** | staging passes all seven gates as of the signature, so this case no longer occurs on its own |
+| 0 adoption | **not run** — see §6.1 | adoption was attempted and reverted on 3 December; the layout is now adopted by `deploy.sh` itself, which makes this case historical rather than outstanding |
+| 1 corrupt artifact | **EVIDENCED** | stopped at `1/9 verify artifact` with `checksum mismatch`, extracted nothing, `current` stayed absent, site stayed 200, `public_html/index.php` byte-identical (`260d5e7…`) |
+| 2 migration fails | **NOT evidenced** | never reached `migrate`: the run stopped one step earlier, at the gates |
+| 3 good release + rollback | **NOT evidenced** | same stop, and staging has no servable release to roll back from |
+| 4 unmet gates | **EVIDENCED** | twice, and the first time was a defect rather than a gate: see §6.2 |
 
-**What the signature changed.** Cases 2 and 3 used to be blocked behind a deploy that reached `migrate`,
-which needed `release:gates --target=staging` to be met, which needed
-`database/operations/staging-credential-acceptance.php` to be signed. It is signed: Dawit Muluneh,
-3 December 2026, review by 3 March 2027. Engineering did not sign it and no rehearsal flag was added to
-skip the gates — a bypass would have disproved the one thing this item exists to show.
+**Case 4 is evidenced in the form that matters.** On the first run the gate step did not report a gate — it
+threw `PDOException … Table 'operational_appointments' doesn't exist` with a stack trace through the deploy
+log, because staging's schema was ten migrations behind the code and the deploy asks for the gates *before*
+it migrates. That is a deploy which does not abort safely; it aborts opaquely. Fixed in `88e4a80`, and the
+re-run is the evidence: the same stop, at `6/9`, with
 
-Two consequences follow, and both are worth stating before the rehearsal rather than discovering in it:
+```
+[OPEN   ] Operational coverage                 Operations
+          Cannot be assessed: this database has no `operational_appointments` table …
+FAILED: release:gates is not met for staging (§3.3: no single gate authorises a release)
+```
 
-- **Case 4 inverted.** It used to be the free one — "this is what staging does today". It is now the only
-  case that requires contriving a failure, so it is the easiest to leave undone while the table still
-  reads as if it ran.
-- **Case 3 needs a rollback target.** A rollback restores the *previous* release. On a host with nothing
-  servable under `releases/`, the first green deploy has no predecessor, so case 3 becomes the second
-  deploy, not the first.
+exit 1, nothing extracted beyond the release directory, `current` untouched, service intact.
 
-The rehearsal also needs the staging basic-auth secret (`STAGING_AUTH_USER`/`STAGING_AUTH_PASS`),
-because `smoke` authenticates and an unauthenticated probe reads the 401 the challenge returns, not the
-application's own status. The username is `staging`; the value is not in this repository and has not been
-supplied, so it must come from the custodian, or be rotated as part of S1. Without it, every smoke line
-after a deploy fails for the right reason and the wrong cause.
+**Why cases 2 and 3 are still not evidenced.** The signed credential acceptance unblocked the credential
+row and nothing else. Staging then reported **2 of 7 met**: policy pages were never published, retention has
+no activation flag in that `.env` at all, the five escalation routes did not exist, no appointment names a
+holder or deputy, and no restore drill had ever been recorded. Those are facts about a service, and three of
+the five can only be produced through the application by the roles that own them. Fabricating them so a
+rehearsal can proceed would demonstrate that fabrication works, which is not the claim R-06 is for.
+
+What was done instead, all of it real: the restore drill was run and recorded (`54 tables, 100 rows`,
+`backup verified`, scratch database dropped), which closed the backup gate honestly; `escalation:seed-register`
+created the five categories empty and inactive; `content:sync` imported the three policies as drafts carrying
+their genuine approval metadata. Staging now reports **3 of 7 met** — intussusception, backup, credentials.
+
+**So the honest position is: DoD #8 is evidenced for the artifact path and for the gate path, and not for
+the migration path; DoD #9 is not evidenced at all.** Recording that is cheaper than the alternative, which
+is a table that reads as if all five cases ran.
 
 ---
 
@@ -199,6 +218,35 @@ layout, and run from the host reported 22 failures for scripts it never found; i
 **The lesson that generalises.** A script whose job is to change what serves must verify that its
 target can serve *before* it points anything at it, and must be able to say why it chose what it
 chose. Both are now in the script, and both were absent when it ran.
+
+---
+
+### 6.2 What the rehearsal found that was not the deploy script
+
+Three findings, none of them about the artifact under test. They are the reason the rehearsal is worth its
+cost even where it did not reach the case it was written for.
+
+**1. The gates fatal on a database behind the code (`88e4a80`).** The deploy asks for the gates before it
+migrates — deliberately, so an unapproved release never moves a schema — and the gate facts came from tables
+that migrations create. On any environment behind HEAD the first deploy therefore asked a question the
+environment could not answer, and answered with a `PDOException` and a stack trace instead of a refusal. A
+missing table is now collected as a schema gap and reported as `open` with the table named. Deliberately not
+as a count of zero: "0 of 5 appointments have a holder and a deputy" sends the reader to the staffing
+question when the truth is that no row was ever read.
+
+**2. Staging was ten migrations behind (0044 of 0054) and nothing said so.** The last successful deploy
+there was 22 November; `deploy.sh` refuses before migrating, so the gap could never close itself. The
+bootstrap is: extract the release, then run `releases/<id>/bin/console migrate`. It is now recorded here
+because the alternative the machine offers is silence. Note that this also means the staging site has been
+serving code and schema that disagree for two weeks — with no error, because the pages it serves do not
+touch the missing tables.
+
+**3. `RETENTION_SCHEDULE_ACTIVE` is absent from staging's `.env`.** Not false — missing, along with any
+other key added after that file was written on 22 November. `Config::retentionScheduleActive()` therefore
+returns false and retention has never been switchable on that host. This is TD-CFG-01's family: the flag
+that decides whether patient data is purged is documented in `.env.example`, read by the code, invisible to
+`config:check`, and absent from a live environment. Production's `.env` deserves the same question before
+go-live, and it is not a question `release:gates` can answer.
 
 ---
 
