@@ -71,6 +71,16 @@ mkdir -p "$STUBS"
 cat > "$STUBS/php" <<'STUB'
 #!/bin/bash
 # php stub: answers the commands deploy.sh runs, with the outcome named by STUB_* variables.
+
+# deploy.sh runs composer through the interpreter — "$PHP" "$COMPOSER" install — because on shared
+# hosting the binary is not on PATH. Without this delegation the stub swallowed that call, exited 0,
+# and every case stopped at "vendor/autoload.php missing": the harness was red for a reason that had
+# nothing to do with the script it exists to test.
+if [ "${1:-}" = "${COMPOSER:-}" ]; then
+    shift
+    exec composer "$@"
+fi
+
 for arg in "$@"; do
     case "$arg" in
         release:gates)
@@ -98,8 +108,20 @@ STUB
 
 cat > "$STUBS/curl" <<'STUB'
 #!/bin/bash
-# curl stub: prints the status code the case asked for and exits 0, like curl -w '%{http_code}'.
-printf '%s' "${STUB_SMOKE_CODE:-200}"
+# curl stub: prints the status code, like curl -w '%{http_code}'.
+#
+# Per path, because the four smoke probes do not share an answer: /admin is expected to be 403 and
+# returning 200 for it is exactly the failure the probe exists to catch. Returning 200 for everything
+# made a correct deploy look unhealthy, which is why this case could never pass.
+if [ -n "${STUB_SMOKE_CODE:-}" ]; then
+    printf '%s' "$STUB_SMOKE_CODE"
+    exit 0
+fi
+
+case "$*" in
+    */admin) printf '403' ;;
+    *) printf '200' ;;
+esac
 exit 0
 STUB
 
@@ -277,6 +299,47 @@ OUT=$(STUB_SMOKE_CODE=500 run_deploy "$H" 20260202-000006 "$H/artifact.zip" "$(s
 expect_contains "$OUT" "SMOKE FAILED" "case 5 reports the failure"
 expect_contains "$OUT" "deploy.sh --rollback 20260101-000000" "case 5 names the release to return to"
 expect_contains "$(cat "$H/var/logs/deployments.log" 2>/dev/null)" "result=smoke-failed" "case 5 records the failure"
+
+# ---------------------------------------------------------------- case 6
+
+echo "case 6 — the script finds the directory it deploys to instead of assuming where it is"
+
+# Two layouts are legitimate and this covered neither: the repository keeps deploy.sh one level under
+# the application, and a host keeps a copy in the domain root beside .env. The 4 December default named
+# a specific domain; the first repair named $SCRIPT_DIR/.. and then refused on the host with
+# "no .env at /home/hakimevx/domains" — the parent of the domain, not the domain. Both are asserted
+# here, plus the refusal when neither directory holds an environment file.
+
+# (a) the host layout: deploy.sh beside .env and public_html, as a copy lands on a domain
+H="$WORK/host6-home"
+new_host "$H"
+cp "$DEPLOY_DIR/deploy.sh" "$DEPLOY_DIR/entrypoint.php" "$H/"
+chmod 600 "$H/entrypoint.php"          # what `curl -o` leaves behind, and cp preserves it
+
+OUT=$(bash "$H/deploy.sh" 20260202-000007 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")" 2>&1)
+expect_contains "$OUT" "  app    $H" "a script in the domain root deploys that domain, not its parent"
+expect_contains "$OUT" "RELEASE 20260202-000007 OK" "and completes against it"
+expect_eq "$(stat -c '%a' "$H/public_html/index.php")" "644" \
+    "the published entry point is readable even when entrypoint.php arrived as 600"
+
+# (b) the repository layout: deploy.sh one level under the directory that holds .env
+H2="$WORK/host6-repo/app"
+new_host "$H2"
+mkdir -p "$H2/deploy"
+cp "$DEPLOY_DIR/deploy.sh" "$DEPLOY_DIR/entrypoint.php" "$H2/deploy/"
+
+OUT=$(bash "$H2/deploy/deploy.sh" 20260202-000008 "$H2/artifact.zip" "$(sha_of "$H2/artifact.zip")" 2>&1)
+expect_contains "$OUT" "  app    $H2" "a script one level down deploys the directory above it"
+expect_contains "$OUT" "RELEASE 20260202-000008 OK" "and completes against it"
+
+# (c) neither directory holds an environment file: refused, by name, naming where it looked
+H3="$WORK/host6-none"
+mkdir -p "$H3/deploy"
+cp "$DEPLOY_DIR/deploy.sh" "$H3/deploy/"
+
+OUT=$(bash "$H3/deploy/deploy.sh" 20260202-000009 "$H3/artifact.zip" deadbeef 2>&1)
+expect_contains "$OUT" "no .env in" "a directory with no environment file is refused"
+expect_contains "$OUT" "$H3" "and the refusal names where it looked"
 
 # ---------------------------------------------------------------- summary
 

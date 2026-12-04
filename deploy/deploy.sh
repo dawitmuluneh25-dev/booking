@@ -45,17 +45,42 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-# The domain directory this script lives in. It used to default to one specific domain's full path,
-# and on 4 December that default did real damage: the script was copied to the production domain and
-# run there, and it deployed to *staging* — extracted the release under staging/releases, took a
-# backup of the staging database, assessed the staging gates, and printed "not met for staging" to an
-# operator standing in the production directory. It failed safe only because the gates stopped it;
-# with the gates met it would have published to staging and reported success.
+# Failure and timestamps first: the path resolution below has to be able to refuse, and a refusal that
+# reports "command not found" is not a refusal.
+fail() { echo "FAILED: $*" >&2; exit 1; }
+
+stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# The domain directory this script deploys to.
 #
-# A script that changes what serves must know where it is. SCRIPT_DIR is that knowledge, and it is
-# already used for entrypoint.php. APP_DIR stays overridable because the self-test supplies a
-# throwaway host, but the default no longer names anyone's environment.
-APP_DIR="${APP_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+# It used to default to one specific domain's full path, and on 4 December that default did real
+# damage: a copy placed on the production domain deployed to *staging* — extracted the release under
+# staging/releases, took a backup of the staging database, assessed the staging gates, and printed
+# "not met for staging" to an operator standing in the production directory. It failed safe only
+# because the gates stopped it; with the gates met it would have published to staging and reported
+# success while production still served the old site.
+#
+# The first repair derived the directory from this file's own location. That was right in the
+# repository — deploy/deploy.sh, one level under the application — and wrong on every host that keeps
+# a copy in the domain root beside .env: there it named the *parent* of the domain directory and
+# refused with "no .env at /home/hakimevx/domains", which is how it failed on 4 December the second
+# time. Both layouts are legitimate, so neither is assumed. The directory that holds .env is the one
+# to deploy to, because .env is the file the deploy cannot proceed without; the search is stated
+# rather than guessed, and a directory with neither is refused by name.
+#
+# APP_DIR stays overridable because the self-test supplies a throwaway host, but the default no longer
+# names anyone's environment.
+if [ -n "${APP_DIR:-}" ]; then
+    [ -d "$APP_DIR" ] || fail "APP_DIR=$APP_DIR is not a directory"
+    APP_DIR="$(cd "$APP_DIR" && pwd)"
+elif [ -f "$SCRIPT_DIR/.env" ]; then
+    APP_DIR="$SCRIPT_DIR"
+elif [ -f "$SCRIPT_DIR/../.env" ]; then
+    APP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+else
+    fail "no .env in $SCRIPT_DIR or $(cd "$SCRIPT_DIR/.." 2>/dev/null && pwd) — this script deploys the directory that holds the environment file, and neither does"
+fi
+
 PHP="${PHP:-/opt/alt/php83/usr/bin/php}"
 COMPOSER="${COMPOSER:-/usr/local/bin/composer}"
 # No default. It comes from APP_URL in the environment being deployed to, so the URL under test is
@@ -68,10 +93,6 @@ RELEASES="$APP_DIR/releases"
 PUBLIC_HTML="$APP_DIR/public_html"
 CURRENT="$APP_DIR/current"
 LOG="$APP_DIR/var/logs/deployments.log"
-
-fail() { echo "FAILED: $*" >&2; exit 1; }
-
-stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 smoke() {
     local path="$1" expect="$2" auth=() code
@@ -176,6 +197,11 @@ deploy_target() {
 publish_entry_point() {
     [ -f "$SCRIPT_DIR/entrypoint.php" ] || fail "entrypoint.php is missing beside $0"
     cp -f "$SCRIPT_DIR/entrypoint.php" "$PUBLIC_HTML/index.php"
+    # cp keeps the source's mode, and a copy fetched with curl is 600. A document-root file the web
+    # server cannot read is an outage that looks like a wrong URL — the same lesson the htpasswd file
+    # taught on staging, where 640 made every credential fail. Set the mode here rather than trusting
+    # whatever mode the file arrived with.
+    chmod 644 "$PUBLIC_HTML/index.php"
     return 0
 }
 
@@ -259,7 +285,12 @@ echo "== 4/9 link the shared environment"
 link_environment "$RELEASES/$ID"
 
 echo "== 5/9 back up the database (encrypted)"
-if ! "$PHP" "$(live_console)" db:backup --require-encryption; then
+# Resolved into a variable first. In the command position this read "$(live_console)", so the refusal
+# ran in a subshell and vanished: the deploy carried on with an empty path, and the interpreter was
+# invoked with no command at all. On this host that printed a backup line for a backup that never
+# happened. A console that cannot be found stops the deploy.
+CONSOLE=$(live_console) || exit 1
+if ! "$PHP" "$CONSOLE" db:backup --require-encryption; then
     fail "the pre-deployment backup did not complete — nothing has been changed"
 fi
 
