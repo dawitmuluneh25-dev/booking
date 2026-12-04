@@ -32,9 +32,11 @@ final readonly class ReleaseGateFacts
      * @param bool|null $restoreDrillRecorded   null: a drill prints its result and stores none
      * @param int      $credentialsTotal        credentials in the D-10 register
      * @param int      $credentialsWithRotation those carrying a rotation date
+     * @param int      $credentialsWithIssuance those carrying an issue date and never rotated
      * @param int      $credentialsWithCustodian those naming a person
-     * @param list<string> $credentialsUnrotated  keys with no rotation on record, so a staging
-     *                                            acceptance can name them rather than count them
+     * @param list<string> $credentialsUnrotated  keys with no rotation or issue date on record, so a
+     *                                            staging acceptance can name them rather than count them
+     * @param list<string> $credentialsDeferred   keys deliberately out of service, with the decision
      * @param list<string> $credentialsUncustodied keys naming nobody, same reason
      * @param list<string> $credentialsOverdue    keys whose rotation date is in the future or whose
      *                                            interval has lapsed. Never acceptable, staging or not:
@@ -61,6 +63,7 @@ final readonly class ReleaseGateFacts
         public ?bool $restoreDrillRecorded = null,
         public int $credentialsTotal = 0,
         public int $credentialsWithRotation = 0,
+        public int $credentialsWithIssuance = 0,
         public int $credentialsWithCustodian = 0,
         public bool $recoveryKeyPresent = false,
         public ?string $retentionValidation = null,
@@ -71,6 +74,15 @@ final readonly class ReleaseGateFacts
         public array $credentialsUncustodied = [],
         /** @var list<string> */
         public array $credentialsOverdue = [],
+        /**
+         * Credentials a named decision has taken out of production's path, as
+         * `KEY (decision, review by <date>)`. Excluded from the outstanding tally because a secret
+         * nothing reads has nothing to rotate — but printed by the gate, because a count that fell
+         * without a name beside it would be the gap this gate exists to make visible.
+         *
+         * @var list<string>
+         */
+        public array $credentialsDeferred = [],
         /** `StagingCredentialAcceptance::*`; null when no record could be read. */
         public ?string $stagingAcceptance = null,
         public ?string $stagingAcceptanceDetail = null,

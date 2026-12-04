@@ -8,10 +8,25 @@
  * rotation with a date, an author and a diff. The alternative — a spreadsheet beside the vault — is the
  * artefact this project has already lost once.
  *
- * `rotated_on` is the date the current value was put into service. `null` means "no rotation on
- * record", which is the honest state of every credential here: none of them has a rotation history that
+ * `rotated_on` is the date the current value replaced an earlier one. `null` means "no rotation on
+ * record", which is the honest state of most credentials here: none of them has a rotation history that
  * can be reconstructed, and inventing one would be worse than the gap. `security:credentials` prints
  * that gap on every run, and `--require-recorded` turns it into a build failure for the release gate.
+ *
+ * `issued_on` is the date the value first went into service, and it is a different fact. A credential
+ * created on a new production environment has been issued and has never been rotated, so recording it
+ * as a rotation would invent a replacement that did not happen, and recording nothing would leave it
+ * permanently unrecorded until somebody performed a rotation for the sole purpose of having a date.
+ * The 90-day interval runs from whichever date exists and the report says which; where both exist,
+ * `issued_on` must not be later than `rotated_on`. Production's cutover is the moment this field gets
+ * its values, which is why every row still has none.
+ *
+ * `deferred` takes a credential out of the count without taking it out of the report: it names the
+ * decision that did so, the reason, and a review date after which the deferral lapses and the row is an
+ * ordinary gap again. Exactly one entry uses it — `NOTIFY_BREVO_API_KEY`, because D-09 adopted the
+ * notification bridge rather than Brevo, so nothing in production calls it. A deferral cannot sit
+ * beside an `issued_on` or `rotated_on`: those say the secret is in service, and the class refuses the
+ * combination rather than picking one.
  *
  * `custodian` is a person. The owner decided on 26 November 2026 that custody is **split by domain**:
  * application secrets belong to Engineering, the hosting surface to Operations, and the application login
@@ -83,10 +98,28 @@ return [
             'key' => 'NOTIFY_BREVO_API_KEY',
             'source' => 'env',
             'kind' => 'api',
-            'function' => 'Brevo transactional email; not activated in production (NOTIFY_PRODUCTION_APPROVED)',
+            'function' => 'Brevo transactional email; the alternative to the notification bridge, not'
+                . ' the transport D-09 adopted',
             'office' => 'Engineering Lead',
             'custodian' => 'Dawit Muluneh',
             'interval_days' => 90,
+            // Deferred by decision, not by omission. D-09's adopted path is NOTIFY_DRIVER=http over the
+            // notification bridge, so production sends no mail through this provider and there is no
+            // value in service to rotate — a key nothing calls cannot be a rotation gap.
+            //
+            // What makes that a decision rather than an exemption is the review date. On 2027-03-04 the
+            // deferral lapses by itself and the row returns to being an ordinary gap, so it cannot
+            // outlive the reason for it. If Brevo is adopted before then, this block is deleted in the
+            // same commit that sets NOTIFY_DRIVER=brevo and 'rotated_on' to the day the key was issued.
+            //
+            // `release:gates` still prints the row by name when it reports the outstanding count; it
+            // simply does not add one to it.
+            'deferred' => [
+                'decision' => 'HR-ENG-DEC-R1-003 D-09',
+                'reason' => 'no value is in service: the adopted path is the notification bridge'
+                    . ' (NOTIFY_HTTP_TOKEN), and no Brevo key has been issued',
+                'review_by' => '2027-03-04',
+            ],
             'rotated_on' => null,
         ],
         [

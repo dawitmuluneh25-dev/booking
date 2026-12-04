@@ -23,6 +23,18 @@ use InvalidArgumentException;
  *   - **`null` is not "compliant".** A credential with no rotation on record is `unrecorded`, not `ok`.
  *     Every credential in this system is currently unrecorded, and the honest reading of that is a gap
  *     to close, not a green row.
+ *   - **Issuance is not rotation, and both are dates.** `issued_on` is the day the current value first
+ *     went into service; `rotated_on` is the day it replaced an earlier one. They are separate fields
+ *     because a credential on a brand-new production environment has been issued and has never been
+ *     rotated, and recording that as a rotation would put a replacement in the history that never
+ *     happened. The interval runs from whichever date exists, and the sentence says which it used, so
+ *     a five-day-old secret is not a permanent gap and a hundred-day-old one is not quietly compliant.
+ *   - **A secret that is not in service has nothing to rotate.** `deferred` records that a named
+ *     decision has taken a credential out of production's path — `NOTIFY_BREVO_API_KEY` under D-09 is
+ *     the only one — and carries the decision, the reason and a review date. It is not an exemption
+ *     from D-10: it expires, and when it does the row returns to being an ordinary rotation gap. A
+ *     deferral that could not lapse would be the override flag §3.3 of the decision record forbids,
+ *     wearing a different name.
  *   - **The backup key is not on the calendar.** D-10's archive rule outranks the 90 days: a key that
  *     encrypts archives still within retention may not be destroyed to satisfy an interval. The entry
  *     carries a null interval and the archive question is answered separately, from the filenames.
@@ -61,7 +73,9 @@ final class CredentialInventory
      *     custodian: ?string,
      *     interval_days: ?int,
      *     rotated_on: ?string,
-     *     rotation_requested_on: ?string
+     *     issued_on: ?string,
+     *     rotation_requested_on: ?string,
+     *     deferred: ?array{decision: string, reason: string, review_by: string}
      * }>
      */
     private array $credentials = [];
@@ -168,7 +182,9 @@ final class CredentialInventory
      *     custodian: ?string,
      *     interval_days: ?int,
      *     rotated_on: ?string,
-     *     rotation_requested_on: ?string
+     *     issued_on: ?string,
+     *     rotation_requested_on: ?string,
+     *     deferred: ?array{decision: string, reason: string, review_by: string}
      * }>
      */
     public function credentials(): array
@@ -320,7 +336,9 @@ final class CredentialInventory
      *     custodian: ?string,
      *     interval_days: ?int,
      *     rotated_on: ?string,
-     *     rotation_requested_on: ?string
+     *     issued_on: ?string,
+     *     rotation_requested_on: ?string,
+     *     deferred: ?array{decision: string, reason: string, review_by: string}
      * } $entry
      * @param list<string> $configured
      *
@@ -346,6 +364,29 @@ final class CredentialInventory
             'days_remaining' => null,
         ];
 
+        // A secret the environment it serves does not use. `deferred` is a decision with a date on it,
+        // not a flag: when the review date passes, the row goes back to being an ordinary gap.
+        if ($entry['deferred'] !== null) {
+            $review = self::today($entry['deferred']['review_by']);
+
+            if ($review < $now) {
+                return $base + [
+                    'state' => 'unrecorded',
+                    'detail' => 'deferred under ' . $entry['deferred']['decision'] . ' until '
+                        . $entry['deferred']['review_by'] . ', and that date has passed: the deferral has'
+                        . ' lapsed, so this is a rotation gap again. Put the secret back into service and'
+                        . ' rotate it, or record when it was issued',
+                ];
+            }
+
+            return $base + [
+                'state' => 'deferred',
+                'detail' => 'out of service by ' . $entry['deferred']['decision'] . ': '
+                    . $entry['deferred']['reason'] . '. Review by '
+                    . $entry['deferred']['review_by'] . ', after which this row is a rotation gap again',
+            ];
+        }
+
         // An external secret with nothing on record is the case this branch was written for: the value
         // cannot be read from this host, so the register can hold only the request — when it was asked
         // for, and by when it must happen. Without the date the request is a sentence in a chat log,
@@ -355,8 +396,9 @@ final class CredentialInventory
         // describe a gap that had already closed: on the day the htpasswd was actually replaced, the row
         // still said "not observable from here". The date is now assessed like any other, and the fact
         // that the value lives off this host is stated in the detail instead of used as a reason not to
-        // evaluate it.
-        if ($entry['source'] === 'external' && $entry['rotated_on'] === null) {
+        // evaluate it. An issuance date is a date for this purpose: it is a recorded fact about the
+        // value's first day, which is what the interval is measured from.
+        if ($entry['source'] === 'external' && $entry['rotated_on'] === null && $entry['issued_on'] === null) {
             if ($entry['rotation_requested_on'] !== null) {
                 return $base + [
                     'state' => 'unobservable',
@@ -397,7 +439,9 @@ final class CredentialInventory
      *     custodian: ?string,
      *     interval_days: ?int,
      *     rotated_on: ?string,
-     *     rotation_requested_on: ?string
+     *     issued_on: ?string,
+     *     rotation_requested_on: ?string,
+     *     deferred: ?array{decision: string, reason: string, review_by: string}
      * } $entry
      *
      * @return array{
@@ -422,30 +466,38 @@ final class CredentialInventory
             'days_remaining' => null,
         ];
 
-        if ($entry['rotated_on'] === null) {
+        if ($entry['rotated_on'] === null && $entry['issued_on'] === null) {
             // The interval still applies, so an unset optional credential and an unrecorded one are
             // different problems: the first may be configuration, the second is always provenance.
             return $base + [
                 'state' => 'unrecorded',
                 'detail' => $configuredNow
-                    ? 'set, but no rotation is on record; D-10 asks for a date, not an assurance'
-                    : 'not set here, and no rotation is on record',
+                    ? 'set, but no rotation or issue date is on record; D-10 asks for a date, not an assurance'
+                    : 'not set here, and no rotation or issue date is on record',
             ];
         }
 
-        $rotated = self::today($entry['rotated_on']);
+        // Which date the interval runs from, and the word for it. A value that has never been replaced
+        // is dated from the day it went into service; one that has been replaced is dated from the
+        // replacement. Both are answers to "how long has this value been in use", which is what 90 days
+        // is about — and the sentence has to say which, or a rotation history and an issuance look alike.
+        $since = $entry['rotated_on'] ?? $entry['issued_on'];
+        $verb = $entry['rotated_on'] !== null ? 'rotated' : 'issued';
+        $neverRotated = $entry['rotated_on'] === null ? ', never rotated' : '';
+
+        $rotated = self::today((string) $since);
 
         if ($rotated > $now) {
             return $base + [
                 'state' => 'invalid',
-                'detail' => 'rotated_on is in the future (' . $entry['rotated_on'] . '); the register is wrong',
+                'detail' => $verb . '_on is in the future (' . $since . '); the register is wrong',
             ];
         }
 
         if ($entry['interval_days'] === null) {
             return $base + [
                 'state' => 'ok',
-                'detail' => 'rotated ' . $entry['rotated_on']
+                'detail' => $verb . ' ' . $since . $neverRotated
                     . '; governed by the archive rule rather than by an interval',
             ];
         }
@@ -461,8 +513,10 @@ final class CredentialInventory
                 'custodian' => $entry['custodian'],
                 'state' => 'overdue',
                 'detail' => sprintf(
-                    'rotated %s, due %s: %d day(s) overdue',
-                    $entry['rotated_on'],
+                    '%s %s%s, due %s: %d day(s) overdue',
+                    $verb,
+                    $since,
+                    $neverRotated,
                     $due->format('Y-m-d'),
                     abs($remaining),
                 ),
@@ -480,8 +534,10 @@ final class CredentialInventory
             'custodian' => $entry['custodian'],
             'state' => $state,
             'detail' => sprintf(
-                'rotated %s, due %s (%d day(s))',
-                $entry['rotated_on'],
+                '%s %s%s, due %s (%d day(s))',
+                $verb,
+                $since,
+                $neverRotated,
                 $due->format('Y-m-d'),
                 $remaining,
             ),
@@ -502,7 +558,9 @@ final class CredentialInventory
      *     custodian: ?string,
      *     interval_days: ?int,
      *     rotated_on: ?string,
-     *     rotation_requested_on: ?string
+     *     issued_on: ?string,
+     *     rotation_requested_on: ?string,
+     *     deferred: ?array{decision: string, reason: string, review_by: string}
      * }
      */
     private static function normalise(array $entry): array
@@ -515,7 +573,9 @@ final class CredentialInventory
         $custodian = $entry['custodian'] ?? null;
         $interval = $entry['interval_days'] ?? null;
         $rotatedOn = $entry['rotated_on'] ?? null;
+        $issuedOn = $entry['issued_on'] ?? null;
         $requestedOn = $entry['rotation_requested_on'] ?? null;
+        $deferred = $entry['deferred'] ?? null;
 
         return [
             'key' => is_string($key) ? $key : '',
@@ -526,7 +586,32 @@ final class CredentialInventory
             'custodian' => is_string($custodian) ? $custodian : null,
             'interval_days' => is_int($interval) ? $interval : null,
             'rotated_on' => is_string($rotatedOn) ? $rotatedOn : null,
+            'issued_on' => is_string($issuedOn) ? $issuedOn : null,
             'rotation_requested_on' => is_string($requestedOn) ? $requestedOn : null,
+            'deferred' => is_array($deferred) ? self::normaliseDeferred($deferred) : null,
+        ];
+    }
+
+    /**
+     * A deferral, reduced to the three things it must say.
+     *
+     * Coerced rather than cast: a heading typo in a register entry should produce a blank that the
+     * validator refuses, not a value that reads as a decision somebody made.
+     *
+     * @param array<mixed> $deferred
+     *
+     * @return array{decision: string, reason: string, review_by: string}
+     */
+    private static function normaliseDeferred(array $deferred): array
+    {
+        $decision = $deferred['decision'] ?? null;
+        $reason = $deferred['reason'] ?? null;
+        $reviewBy = $deferred['review_by'] ?? null;
+
+        return [
+            'decision' => is_string($decision) ? $decision : '',
+            'reason' => is_string($reason) ? $reason : '',
+            'review_by' => is_string($reviewBy) ? $reviewBy : '',
         ];
     }
 
@@ -540,7 +625,9 @@ final class CredentialInventory
      *     custodian: ?string,
      *     interval_days: ?int,
      *     rotated_on: ?string,
-     *     rotation_requested_on: ?string
+     *     issued_on: ?string,
+     *     rotation_requested_on: ?string,
+     *     deferred: ?array{decision: string, reason: string, review_by: string}
      * } $entry
      */
     private function assertEntryIsWellFormed(array $entry): void
@@ -587,6 +674,53 @@ final class CredentialInventory
 
         if ($entry['rotated_on'] !== null) {
             self::today($entry['rotated_on']);
+        }
+
+        if ($entry['issued_on'] !== null) {
+            self::today($entry['issued_on']);
+        }
+
+        // A value cannot be replaced before it entered service. The two dates are separate on purpose,
+        // so the one combination that cannot be true is refused here rather than rendered as an
+        // interval computed from a contradiction.
+        if (
+            $entry['issued_on'] !== null
+            && $entry['rotated_on'] !== null
+            && self::today($entry['rotated_on']) < self::today($entry['issued_on'])
+        ) {
+            throw new InvalidArgumentException(
+                $entry['key'] . ': rotated_on (' . $entry['rotated_on'] . ') is before issued_on ('
+                . $entry['issued_on'] . '). A secret cannot be replaced before it went into service.'
+            );
+        }
+
+        if ($entry['deferred'] !== null) {
+            // "Out of service" and "in service since" cannot both be true. Allowing both would let a
+            // real rotation history sit behind a deferral that stops anyone reading it.
+            if ($entry['rotated_on'] !== null || $entry['issued_on'] !== null) {
+                throw new InvalidArgumentException(
+                    $entry['key'] . ': a deferral says the secret is out of service, and issued_on or'
+                    . ' rotated_on says it is in service. Record one or the other, not both.'
+                );
+            }
+
+            if (trim($entry['deferred']['decision']) === '' || trim($entry['deferred']['reason']) === '') {
+                throw new InvalidArgumentException(
+                    $entry['key'] . ': a deferral needs the decision that authorised it and the reason.'
+                    . ' Without both it is an exemption nobody granted.'
+                );
+            }
+
+            // The review date is the whole control: it is what stops a deferral outliving the reason
+            // for it, exactly as `review_by` does for the staging acceptance record.
+            if (trim($entry['deferred']['review_by']) === '') {
+                throw new InvalidArgumentException(
+                    $entry['key'] . ': a deferral with no review date never ends. State the day by which'
+                    . ' the decision must be looked at again.'
+                );
+            }
+
+            self::today($entry['deferred']['review_by']);
         }
 
         // A request is a date, not a promise: the same parse, so an impossible one is refused here

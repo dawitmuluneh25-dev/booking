@@ -847,10 +847,14 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
     // The counts are what the gate prints; the lists are what a staging acceptance has to name. Both
     // come from the same pass, because a record that accepted "3 of 7" without saying which three would
     // be an acceptance of arithmetic rather than of secrets.
-    $credentials = ['total' => 0, 'rotated' => 0, 'named' => 0];
+    $credentials = ['total' => 0, 'rotated' => 0, 'issued' => 0, 'named' => 0];
     $unrotated = [];
     $uncustodied = [];
     $overdue = [];
+    // Named rather than counted: a deferral does not appear in the outstanding tally, so the report has
+    // to say which secret was left out of it and under what authority. A number that drops without a
+    // name attached is how a gap becomes invisible.
+    $deferred = [];
     $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
     $registerPath = $config->root('database/operations/credential-inventory.php');
 
@@ -860,8 +864,18 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
         foreach ($inventory->credentials() as $entry) {
             $credentials['total']++;
 
+            // A date is what the gate asks for, and either date answers it: issuance is the first day
+            // in service, which is the fact the 90-day interval is measured against. A row with
+            // neither, and no deferral, is the provenance gap the gate counts.
+            $since = $entry['rotated_on'] ?? $entry['issued_on'];
+
             if ($entry['rotated_on'] !== null) {
                 $credentials['rotated']++;
+            } elseif ($entry['issued_on'] !== null) {
+                $credentials['issued']++;
+            } elseif ($entry['deferred'] !== null) {
+                $deferred[] = $entry['key'] . ' (' . $entry['deferred']['decision'] . ', review by '
+                    . $entry['deferred']['review_by'] . ')';
             } else {
                 $unrotated[] = $entry['key'];
             }
@@ -874,8 +888,8 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
 
             // A future date or a lapsed interval, computed here rather than in the gate so that the
             // gate stays a pure function of the facts it is handed.
-            if ($entry['rotated_on'] !== null) {
-                $rotated = \DateTimeImmutable::createFromFormat('!Y-m-d', $entry['rotated_on']);
+            if ($since !== null) {
+                $rotated = \DateTimeImmutable::createFromFormat('!Y-m-d', $since);
 
                 if ($rotated === false || $rotated > $now) {
                     $overdue[] = $entry['key'];
@@ -938,6 +952,7 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
         restoreDrillRecorded: $drills['recorded'],
         credentialsTotal: $credentials['total'],
         credentialsWithRotation: $credentials['rotated'],
+        credentialsWithIssuance: $credentials['issued'],
         credentialsWithCustodian: $credentials['named'],
         recoveryKeyPresent: $recovery !== null && is_file($recovery),
         retentionValidation: $validation->state,
@@ -945,6 +960,7 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
         credentialsUnrotated: $unrotated,
         credentialsUncustodied: $uncustodied,
         credentialsOverdue: $overdue,
+        credentialsDeferred: $deferred,
         stagingAcceptance: $acceptance->state,
         stagingAcceptanceDetail: $acceptance->summary(),
         stagingAcceptanceCovered: $acceptance->covered,

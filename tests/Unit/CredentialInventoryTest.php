@@ -221,7 +221,123 @@ final class CredentialInventoryTest extends TestCase
         $row = $this->row($this->inventory([$this->entry()]), 'DB_PASSWORD', ['DB_PASSWORD']);
 
         self::assertSame('unrecorded', $row['state']);
-        self::assertStringContainsString('no rotation is on record', $row['detail']);
+        self::assertStringContainsString('no rotation or issue date is on record', $row['detail']);
+    }
+
+    /**
+     * A brand-new secret is dated, not unrecorded.
+     *
+     * The case that made this field necessary: every credential on a fresh production environment has
+     * been issued and none has been rotated. Without `issued_on` those rows are indistinguishable from a
+     * secret nobody can account for, and the only way out of the report would be to rotate a value that
+     * was created minutes earlier.
+     */
+    public function testACredentialIssuedButNeverRotatedIsDatedFromItsFirstDayInService(): void
+    {
+        $row = $this->row($this->inventory([$this->entry(['issued_on' => '2026-11-01'])]), 'DB_PASSWORD');
+
+        self::assertSame('ok', $row['state']);
+        self::assertSame('2027-01-30', $row['due_on'], 'the interval runs from issuance');
+        self::assertStringContainsString('issued 2026-11-01', $row['detail']);
+        self::assertStringContainsString('never rotated', $row['detail'], 'a rotation is not implied');
+    }
+
+    /** And the interval is enforced against issuance, not suspended because no rotation happened. */
+    public function testAValueIssuedPastItsIntervalIsOverdueEvenWithNoRotationOnRecord(): void
+    {
+        $inventory = $this->inventory([$this->entry(['issued_on' => '2026-08-01'])]);
+        $report = $inventory->report(self::TODAY, ['DB_PASSWORD']);
+
+        self::assertSame('overdue', $report[0]['state']);
+        self::assertStringContainsString('never rotated', $report[0]['detail']);
+        self::assertTrue($inventory->hasFailure($report, false));
+    }
+
+    /** Both dates present is legitimate; a rotation before issuance is not. */
+    public function testARotationDatedBeforeTheIssueDateIsARegisterError(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->inventory([$this->entry(['issued_on' => '2026-11-01', 'rotated_on' => '2026-10-01'])]);
+    }
+
+    /**
+     * A deferral names itself and leaves the outstanding count without becoming an exemption.
+     *
+     * `NOTIFY_BREVO_API_KEY` is the only row this describes: D-09 adopted the notification bridge, so
+     * production sends nothing through Brevo and there is no value in service to rotate. The test pins
+     * the two halves that make that a decision rather than a flag — the row is still reported, and the
+     * gate is still satisfied by a dated record rather than by the deferral.
+     */
+    public function testADeferralIsReportedByNameAndIsNotARotationGap(): void
+    {
+        $inventory = $this->inventory([$this->entry([
+            'key' => 'NOTIFY_BREVO_API_KEY',
+            'kind' => 'api',
+            'custodian' => 'Eng Lead',
+            'deferred' => [
+                'decision' => 'D-09',
+                'reason' => 'the bridge carries production mail',
+                'review_by' => '2027-03-04',
+            ],
+        ])]);
+        $report = $inventory->report(self::TODAY, ['NOTIFY_BREVO_API_KEY']);
+
+        self::assertSame('deferred', $report[0]['state']);
+        self::assertStringContainsString('D-09', $report[0]['detail']);
+        self::assertStringContainsString('the bridge carries production mail', $report[0]['detail']);
+        self::assertStringContainsString('2027-03-04', $report[0]['detail']);
+        self::assertNull($report[0]['due_on'], 'a credential out of service has no due date');
+        self::assertFalse($inventory->hasFailure($report, true), 'a named deferral is not an unrecorded row');
+    }
+
+    /** A deferral that could not lapse would be the override flag §3.3 forbids. */
+    public function testADeferralPastItsReviewDateIsARotationGapAgain(): void
+    {
+        $inventory = $this->inventory([$this->entry([
+            'key' => 'NOTIFY_BREVO_API_KEY',
+            'kind' => 'api',
+            'custodian' => 'Eng Lead',
+            'deferred' => [
+                'decision' => 'D-09',
+                'reason' => 'out of service',
+                'review_by' => '2026-11-01',
+            ],
+        ])]);
+        $report = $inventory->report(self::TODAY, ['NOTIFY_BREVO_API_KEY']);
+
+        self::assertSame('unrecorded', $report[0]['state']);
+        self::assertStringContainsString('lapsed', $report[0]['detail']);
+        self::assertTrue($inventory->hasFailure($report, true));
+    }
+
+    /**
+     * In service and out of service cannot both be true.
+     *
+     * A deferral sitting beside a date would hide a real rotation history behind a block that says the
+     * secret is unused, which is worse than either record on its own.
+     */
+    public function testADeferralCannotAlsoCarryAnIssueOrRotationDate(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->inventory([$this->entry([
+            'issued_on' => '2026-11-01',
+            'deferred' => [
+                'decision' => 'D-09',
+                'reason' => 'out of service',
+                'review_by' => '2027-03-04',
+            ],
+        ])]);
+    }
+
+    public function testADeferralWithNoReviewDateIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->inventory([$this->entry([
+            'deferred' => ['decision' => 'D-09', 'reason' => 'out of service'],
+        ])]);
     }
 
     public function testOneUnrecordedCredentialIsAWarningUntilTheReleaseGateAsks(): void

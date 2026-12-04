@@ -87,6 +87,14 @@ final class ReleaseGatesTest extends TestCase
         $accepted = is_array($merged['stagingAcceptanceCovered'])
             ? array_values($merged['stagingAcceptanceCovered'])
             : [];
+        // Read through a variable: `is_array($merged['x'] ?? [])` is true when the key is absent, so the
+        // ternary's false branch is unreachable and the true branch reads an undefined key. The helper
+        // is the one place a test fixture should not be clever.
+        $rawDeferred = $merged['credentialsDeferred'] ?? [];
+        /** @var list<string> $deferredCredentials */
+        $deferredCredentials = is_array($rawDeferred)
+            ? array_values(array_filter($rawDeferred, static fn (mixed $entry): bool => is_string($entry)))
+            : [];
 
         $total = $count($merged['credentialsTotal']);
 
@@ -110,6 +118,7 @@ final class ReleaseGatesTest extends TestCase
             credentialsUnrotated: $unrotated,
             credentialsUncustodied: $uncustodied,
             credentialsOverdue: $overdueRotations,
+            credentialsDeferred: $deferredCredentials,
             stagingAcceptance: is_string($merged['stagingAcceptance']) ? $merged['stagingAcceptance'] : null,
             stagingAcceptanceDetail: is_string($merged['stagingAcceptanceDetail'])
                 ? $merged['stagingAcceptanceDetail']
@@ -366,12 +375,43 @@ final class ReleaseGatesTest extends TestCase
         $partial = $this->gate('credential_readiness');
 
         self::assertSame('partial', $partial['state']);
-        self::assertStringContainsString('no rotation on record', $partial['detail']);
+        self::assertStringContainsString('no rotation or issue date on record', $partial['detail']);
 
         self::assertSame('met', $this->gate('credential_readiness', [
             'credentialsUnrotated' => [],
             'recoveryKeyPresent' => true,
         ])['state']);
+    }
+
+    /**
+     * A deferred credential leaves the count and stays in the sentence.
+     *
+     * The risk this pins is a number that falls without anything to explain it. A credential out of
+     * service is not a rotation gap, so it does not belong in the tally — but a reader comparing this
+     * report with the last one would otherwise see six become five and conclude that a secret had been
+     * rotated. The name, the decision and the review date are the explanation.
+     */
+    public function testADeferredCredentialIsExcludedFromTheCountAndNamedInTheReport(): void
+    {
+        $gate = $this->gate('credential_readiness', [
+            'credentialsUnrotated' => ['DB_PASSWORD'],
+            'credentialsDeferred' => ['NOTIFY_BREVO_API_KEY (HR-ENG-DEC-R1-003 D-09, review by 2027-03-04)'],
+        ]);
+
+        self::assertSame('partial', $gate['state']);
+        self::assertStringContainsString('1 with no rotation or issue date on record', $gate['detail']);
+        self::assertStringContainsString('not counted above', $gate['detail']);
+        self::assertStringContainsString('NOTIFY_BREVO_API_KEY', $gate['detail']);
+        self::assertStringContainsString('2027-03-04', $gate['detail'], 'the deferral carries its own expiry');
+    }
+
+    /** And nothing deferred means no sentence: a gate that always says "0 deferred" trains the eye off it. */
+    public function testTheDeferralSentenceIsAbsentWhenNothingIsDeferred(): void
+    {
+        self::assertStringNotContainsString(
+            'not counted above',
+            $this->gate('credential_readiness')['detail']
+        );
     }
 
     /**
@@ -390,7 +430,7 @@ final class ReleaseGatesTest extends TestCase
         $production = $this->gate('credential_readiness', $signed);
 
         self::assertSame('partial', $production['state']);
-        self::assertStringContainsString('7 with no rotation on record', $production['detail']);
+        self::assertStringContainsString('7 with no rotation or issue date on record', $production['detail']);
         self::assertStringNotContainsString('Met for staging only', $production['detail']);
     }
 

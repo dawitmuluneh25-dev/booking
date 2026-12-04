@@ -466,7 +466,10 @@ final class ReleaseGates
         $gaps = [];
 
         if ($unrotated !== []) {
-            $gaps[] = count($unrotated) . ' with no rotation on record';
+            // "Rotation or issue date" rather than "rotation": a credential issued five days ago on a
+            // new environment has never been replaced and has nothing to record a replacement for. It
+            // is not a provenance gap, and the interval the gate enforces runs from its first day.
+            $gaps[] = count($unrotated) . ' with no rotation or issue date on record';
         }
 
         if ($unowned !== []) {
@@ -493,7 +496,8 @@ final class ReleaseGates
             'state' => self::PARTIAL,
             'detail' => 'The register and the rotation procedures exist (' . $facts->credentialsTotal
                 . ' credentials), so the inventory half of this gate is met. Outstanding: '
-                . implode('; ', $gaps) . '. Under D-10 the panel password is already an exposure event.',
+                . implode('; ', $gaps) . '.' . $this->deferredSentence($facts->credentialsDeferred)
+                . ' Under D-10 the panel password is already an exposure event.',
         ];
     }
 
@@ -587,5 +591,25 @@ final class ReleaseGates
     private function keys(array $keys): string
     {
         return implode(', ', $keys);
+    }
+
+    /**
+     * The sentence that keeps a deferral visible once it has left the tally.
+     *
+     * The outstanding count is the number a reader checks, so a credential can only leave it if the
+     * gate says so in the same breath. Empty when nothing is deferred, because a gate that announces
+     * "0 deferred" on every run teaches the reader to skip the sentence that matters.
+     *
+     * @param list<string> $deferred
+     */
+    private function deferredSentence(array $deferred): string
+    {
+        if ($deferred === []) {
+            return '';
+        }
+
+        return ' Deliberately out of service and not counted above: ' . implode('; ', $deferred)
+            . '. Each one returns to the count on its review date, so the deferral cannot outlive the'
+            . ' reason for it.';
     }
 }
