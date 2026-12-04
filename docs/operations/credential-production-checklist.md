@@ -8,10 +8,55 @@ proves the new value works, and the exact edit so the commit records it.
 `database/operations/staging-credential-acceptance.php`, and the reasoning behind that is §11 of
 `docs/operations/credential-rotation.md`.
 
-**Current state, 3 December 2026:** `php bin/console release:gates` reports `[PARTIAL] Credential
+**Current state, 4 December 2026:** `php bin/console release:gates` reports `[PARTIAL] Credential
 production readiness` — **6 of 8** credentials have no rotation on record. `APP_SECRET` carries
 `rotated_on '2026-11-26'` and is not on this list; `STAGING_BASIC_AUTH` was rotated on 3 December 2026
 (row 6) and is not outstanding either.
+
+---
+
+## 0. Read this before starting: there is no production environment
+
+Measured on the host on 4 December 2026, read-only:
+
+```
+/home/hakimevx/domains/booking.hakimerad.com/
+  app/  bin/  config/  config.php  public_html/  var/     # no .env, no bin/console
+  readlink current  -> not a symlink (the release layout is not in use)
+  ls releases/      -> No such file or directory
+  GET /        -> 200   a marketing page, not the application
+  GET /healthz -> 404
+  GET /login   -> 404
+  GET /admin   -> 404
+```
+
+**The booking application is not deployed to production.** What answers at `booking.hakimerad.com` is a
+static site in a flat layout dated 6 November, with no environment file and no console, so it has no
+database binding this checklist could rotate. Nothing here can be honestly closed by a rotation, because
+there is nothing to rotate: a `rotated_on` date entered today would date a change made on staging or on a
+workstation and record it as a production fact.
+
+That is the same defect this project has refused three times — D-07 on appointments, the retention record
+on periods, and the staging acceptance on credentials. A register that cannot tell a production secret from
+a staging one is not evidence about production; it is evidence about where the file was edited.
+
+**So the order is not "seven rotations".** It is:
+
+1. **Decide what production is** — that `booking.hakimerad.com` is the intended host, that replacing what
+   serves there today is intended, and which database and user the application will use. Until that is
+   decided, the gate's question has no subject.
+2. **Create the environment** — database, user, `.env`, release layout — by deploying with
+   `deploy.sh`, which is what adopts the `current` layout on that host.
+3. **Issue and date the credentials in it.** For a credential that has never existed in production,
+   the honest `rotated_on` is its **first day in service**, not a rotation. The register does not
+   currently distinguish the two, and until it does the distinction lives here.
+4. Only then do rows 1–7 below become rotations rather than creations.
+
+Two of the six rows are affected first: `DB_PASSWORD` and `ADMIN_LOGIN` have no production instance at
+all. `BACKUP_ENCRYPTION_KEY` and `APP_SECRET` exist only where the staging and workstation environments
+put them. `PANEL_PASSWORD` and `STAGING_BASIC_AUTH` are hosting credentials and do exist, which is why the
+panel password is still the one item on this list that can be closed before production exists — and it is
+also the open exposure.
 
 ---
 
