@@ -12,6 +12,7 @@
 # SSH is closed, so commands are issued through the control panel's Terminal.
 #
 #   deploy.sh <release-id> <artifact.zip> <sha256>
+#   deploy.sh --bootstrap <release-id> <artifact.zip> <sha256>
 #   deploy.sh --rollback <release-id>
 #
 # Expected layout:
@@ -29,6 +30,19 @@
 # Order matters. The backup runs before anything is mutated, the release gates run before the
 # schema moves, migrations run before the symlink moves, and the symlink moves before smoke. Every
 # one of those is a point at which the previous release is still the one being served.
+#
+# --bootstrap serves the one case that order cannot: an environment with no schema yet. Stage 6 asks
+# for the release gates, and several of them read tables the migrations create, so a host that has
+# never migrated answers "open" — correctly — and the deploy refuses. A first deploy can therefore
+# never satisfy the gate it must pass, and the workaround people reach for is to migrate by hand from
+# a hand-extracted directory, which is exactly how staging came to serve code and schema that
+# disagreed by ten migrations for two weeks.
+#
+# Bootstrap breaks that circle without weakening anything: verify, extract, compose, link, migrate,
+# report. It moves no symlink, writes no entry point, publishes no asset and closes no gate. The
+# deploy that follows it is an ordinary one and is refused exactly as before while a gate is unmet.
+# A host that already serves a release is refused, because migrating a serving host outside the gate
+# is the drift above rather than a bootstrap; deploy-rehearsal.md §6.2 is the repair for that host.
 #
 # Smoke checks read STAGING_AUTH_USER / STAGING_AUTH_PASS from the environment when set,
 # because staging sits behind HTTP basic auth. Production needs no credential.
@@ -118,6 +132,32 @@ live_console() {
         return 0
     fi
     fail "no console to run: neither current/bin/console nor bin/console exists"
+}
+
+# Whether anything is serving from here, asked without dying when the answer is no. live_console
+# refuses when there is no console, which is right for a deploy and wrong for the question "is this
+# the first release on this host?" — a fresh environment has no console to run and nothing to protect.
+has_live_console() {
+    [ -f "$CURRENT/bin/console" ] || [ -f "$APP_DIR/bin/console" ]
+}
+
+# A console that reaches this environment's database, for the backup at stage 5. Normally the live
+# one. On the first publish after a bootstrap nothing is serving yet, so the release being deployed is
+# the only code that exists and is asked instead — it is already linked to the shared .env, so it is
+# talking to the same database the schema was created in.
+#
+# Refusing there would have made the first publish impossible on a host that had just been prepared
+# for it, which is the same deadlock --bootstrap exists to remove, one stage later.
+console_for_backup() {
+    if has_live_console; then
+        live_console
+        return 0
+    fi
+    if [ -f "$RELEASES/$ID/bin/console" ]; then
+        printf '%s\n' "$RELEASES/$ID/bin/console"
+        return 0
+    fi
+    fail "no console to run: nothing serves from $APP_DIR and releases/$ID/bin/console is missing"
 }
 
 # Shared state is linked into the release rather than copied, so every release reads the one
@@ -236,9 +276,20 @@ rollback() {
     exit 0
 }
 
-[ $# -ge 1 ] || fail "usage: deploy.sh <release-id> <artifact.zip> <sha256> | deploy.sh --rollback <release-id>"
+# --bootstrap is a mode, not a fourth argument: it changes what stages 5 to 7 do and stops before
+# anything is published. It is parsed before the rollback branch so the two can never be combined.
+BOOTSTRAP=0
+if [ "${1:-}" = "--bootstrap" ]; then
+    BOOTSTRAP=1
+    shift
+fi
+
+[ $# -ge 1 ] || fail "usage: deploy.sh <release-id> <artifact.zip> <sha256> | deploy.sh --bootstrap <release-id> <artifact.zip> <sha256> | deploy.sh --rollback <release-id>"
 if [ "$1" = "--rollback" ]; then
     [ $# -eq 2 ] || fail "usage: deploy.sh --rollback <release-id>"
+    if [ "$BOOTSTRAP" -eq 1 ]; then
+        fail "--bootstrap and --rollback are different errands; ask for one"
+    fi
     resolve_url
     rollback "$2"
 fi
@@ -260,6 +311,13 @@ resolve_url
 # deploying production and the script was working on staging. Two lines make that impossible to miss.
 echo "  app    $APP_DIR"
 echo "  url    $URL"
+
+# Refused before anything is created, not after. A host that already serves a release has a schema
+# the migrations have already been applied to; bringing it forward outside the gates is the repair
+# described in deploy-rehearsal.md §6.2, and calling it a bootstrap would hide that it is a repair.
+if [ "$BOOTSTRAP" -eq 1 ] && { [ -e "$CURRENT" ] || [ -L "$CURRENT" ]; }; then
+    fail "this host already serves $(basename "$(readlink "$CURRENT" 2>/dev/null || printf '%s' "$CURRENT")") — bootstrap prepares an environment that serves nothing. A serving host whose schema is behind is brought forward with migrate from the extracted release (deploy-rehearsal.md §6.2), because that changes the schema under code that is already answering requests"
+fi
 
 mkdir -p "$RELEASES" "$APP_DIR/var/logs" "$APP_DIR/var/backups" "$APP_DIR/var/cache" "$APP_DIR/var/private-uploads" "$PUBLIC_HTML"
 
@@ -285,20 +343,37 @@ echo "== 4/9 link the shared environment"
 link_environment "$RELEASES/$ID"
 
 echo "== 5/9 back up the database (encrypted)"
-# Resolved into a variable first. In the command position this read "$(live_console)", so the refusal
-# ran in a subshell and vanished: the deploy carried on with an empty path, and the interpreter was
-# invoked with no command at all. On this host that printed a backup line for a backup that never
-# happened. A console that cannot be found stops the deploy.
-CONSOLE=$(live_console) || exit 1
-if ! "$PHP" "$CONSOLE" db:backup --require-encryption; then
-    fail "the pre-deployment backup did not complete — nothing has been changed"
+if [ "$BOOTSTRAP" -eq 1 ] && ! has_live_console; then
+    # Nothing serves, so there is no database behind a schema to protect, and asking for a backup of
+    # a database that the next stage is about to create would stop the one run that can create it.
+    echo "  nothing serves from $APP_DIR yet: there is no schema to protect before the first one exists"
+    echo "  take an encrypted backup as the first act after this run, before the first publish"
+else
+    # Resolved into a variable first. In the command position this read "$(live_console)", so the refusal
+    # ran in a subshell and vanished: the deploy carried on with an empty path, and the interpreter was
+    # invoked with no command at all. On this host that printed a backup line for a backup that never
+    # happened. A console that cannot be found stops the deploy.
+    CONSOLE=$(console_for_backup) || exit 1
+    if ! "$PHP" "$CONSOLE" db:backup --require-encryption; then
+        fail "the pre-deployment backup did not complete — nothing has been changed"
+    fi
 fi
 
 echo "== 6/9 release gates and configuration"
 TARGET=$(deploy_target)
 echo "  gates for target: $TARGET"
-"$PHP" "$RELEASES/$ID/bin/console" release:gates --target="$TARGET" || fail "release:gates is not met for $TARGET (§3.3: no single gate authorises a release)"
-"$PHP" "$RELEASES/$ID/bin/console" config:check || fail "config:check rejected this environment"
+if [ "$BOOTSTRAP" -eq 1 ]; then
+    # Not a skip: a deferral with a stated reason and a place it is honoured. The gates are reported
+    # at the end of this run, once the tables they read exist. Stated here as well as in the header
+    # because this is the line an operator reads when they wonder whether they just bypassed a gate.
+    echo "  bootstrap: the gates are not asked here — several of them read tables the migrations"
+    echo "  create, so asking now is what makes a first deploy impossible. They are reported after"
+    echo "  the migration, and the deploy that publishes this release is refused while any is unmet."
+    "$PHP" "$RELEASES/$ID/bin/console" config:check || fail "config:check rejected this environment"
+else
+    "$PHP" "$RELEASES/$ID/bin/console" release:gates --target="$TARGET" || fail "release:gates is not met for $TARGET (§3.3: no single gate authorises a release)"
+    "$PHP" "$RELEASES/$ID/bin/console" config:check || fail "config:check rejected this environment"
+fi
 
 echo "== 7/9 migrate"
 ( cd "$RELEASES/$ID" && "$PHP" bin/console migrate ) || fail "migration failed; the previous release is still serving"
@@ -308,6 +383,32 @@ echo "== 7/9 migrate"
         bad = 1
     }
     END { exit bad }' || fail "migrations are not all applied"
+
+if [ "$BOOTSTRAP" -eq 1 ]; then
+    echo "== bootstrap: schema prepared, nothing published"
+    # Reported, not enforced, and reported here rather than at stage 6 because the tables now exist:
+    # a gate that answers "no such table" would be a schema gap dressed as an unmet gate. `|| true`
+    # because an unmet gate is the expected result of a first bootstrap, not a failure of the run.
+    "$PHP" "$RELEASES/$ID/bin/console" release:gates --target="$TARGET" || true
+
+    printf '%s bootstrap id=%s sha256=%s operator=%s result=ok\n' \
+        "$(stamp)" "$ID" "$SUM" "${USER:-unknown}" >> "$LOG"
+
+    echo
+    echo "BOOTSTRAP $ID OK — the environment is prepared; nothing is being served yet."
+    echo "  schema   migrated, and migrate:status verified every migration applied"
+    echo "  release  releases/$ID extracted, dependencies composed, .env and var linked"
+    echo "  gates    reported above; publishing is refused while any of them is unmet"
+    echo
+    echo "Next, in this order:"
+    echo "  1. take an encrypted backup now that a schema exists:"
+    echo "     $PHP $RELEASES/$ID/bin/console db:backup --require-encryption"
+    echo "  2. complete the attestations the gate report above names"
+    echo "  3. publish with the ordinary deploy, which re-checks everything and is the only path"
+    echo "     that moves current:"
+    echo "     deploy.sh $ID $(basename "$ZIP") $SUM"
+    exit 0
+fi
 
 echo "== 8/9 publish"
 # Assets first, entry point last. The entry point is what makes the new release reachable, so it

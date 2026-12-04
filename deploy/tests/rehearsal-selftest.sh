@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# R-06's four cases, run against stubs, on any machine with bash.
+# R-06's cases and the first-deploy bootstrap, run against stubs, on any machine with bash.
 #
 # The rehearsal on staging proves the deployment path against the real host. This proves the same
 # control flow without a host, so a change that reorders the steps — publishing before migrating,
@@ -352,6 +352,54 @@ cp "$DEPLOY_DIR/deploy.sh" "$H3/deploy/"
 OUT=$(bash "$H3/deploy/deploy.sh" 20260202-000009 "$H3/artifact.zip" deadbeef 2>&1)
 expect_contains "$OUT" "no .env in" "a directory with no environment file is refused"
 expect_contains "$OUT" "$H3" "and the refusal names where it looked"
+
+# ---------------------------------------------------------------- case 7
+
+echo "case 7 — a host with no schema is prepared without asking a gate it cannot yet answer"
+
+# The deadlock this covers: stage 6 asks release:gates, several gates read tables the migrations
+# create, so a host that has never migrated answers "open" and the deploy refuses — and no first
+# deploy can ever pass the check that gates it. Bootstrap migrates and stops. The two properties
+# worth asserting are the ones that make it safe: it publishes nothing, and it does not weaken the
+# deploy that follows.
+H="$WORK/host7"
+new_host "$H"
+cp "$H/public_html/index.php" "$H/docroot-before"
+
+OUT=$(run_deploy "$H" --bootstrap 20260202-000010 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
+
+expect_contains "$OUT" "the gates are not asked here" "bootstrap says the gates were deferred, and why"
+expect_contains "$OUT" "BOOTSTRAP 20260202-000010 OK" "bootstrap completes"
+expect_contains "$OUT" "nothing is being served yet" "bootstrap says it published nothing"
+expect_eq "$(current_of "$H")" "none" "bootstrap did not move current"
+if [ -d "$H/releases/20260202-000010" ]; then
+    ok "bootstrap extracted the release it prepared"
+else
+    bad "bootstrap extracted the release it prepared" "no releases/20260202-000010"
+fi
+if cmp -s "$H/public_html/index.php" "$H/docroot-before"; then
+    ok "bootstrap left the document root alone"
+else
+    bad "bootstrap left the document root alone" "index.php changed"
+fi
+expect_contains "$(cat "$H/var/logs/deployments.log" 2>/dev/null)" "bootstrap id=20260202-000010" \
+    "bootstrap records what it did, in the same log as a deploy"
+
+OUT=$(STUB_GATES=fail run_deploy "$H" 20260202-000010 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
+expect_contains "$OUT" "backup written" "the first publish backs up the schema the bootstrap created, through the release's own console"
+expect_contains "$OUT" "release:gates is not met for staging" "the deploy after a bootstrap still refuses an unmet gate"
+expect_eq "$(current_of "$H")" "none" "and it still publishes nothing"
+
+# A host that already serves a release has a schema the migrations have run against. Bringing it
+# forward is a repair with its own procedure, not a bootstrap, and saying so is cheaper than letting
+# an operator discover the difference on a live host.
+H="$WORK/host7-serving"
+new_host "$H"
+APP_DIR="$H" bash "$DEPLOY_DIR/adopt-current-layout.sh" >/dev/null 2>&1
+
+OUT=$(run_deploy "$H" --bootstrap 20260202-000011 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
+expect_contains "$OUT" "already serves" "bootstrap refuses a host that already serves a release"
+expect_eq "$(current_of "$H")" "$H/releases/20260101-000000" "and leaves what is serving untouched"
 
 # ---------------------------------------------------------------- summary
 

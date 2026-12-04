@@ -104,7 +104,14 @@ Write-Host "== 4/4 next"
 Write-Host ''
 Write-Host 'Run this in the control panel Terminal (Terminal, then paste):'
 Write-Host ''
-Write-Host "  cd $($target.Path) && bash deploy.sh $Id release-$Id.zip"
+# The checksum is printed inside the command, not only on the line below it: deploy.sh takes three
+# arguments and refuses without the third, so the command it used to print failed with a usage error
+# — and the operator's next move was to retype it from the record, which is where a checksum gets
+# dropped or truncated.
+Write-Host "  cd $($target.Path) && bash deploy.sh $Id release-$Id.zip $sha"
+Write-Host ''
+Write-Host 'First deploy to an environment with no schema yet? Use --bootstrap first:'
+Write-Host "  bash deploy.sh --bootstrap $Id release-$Id.zip $sha"
 Write-Host ''
 Write-Host "Smoke target: $($target.Url)"
 Write-Host "Record: id=$Id sha256=$sha"

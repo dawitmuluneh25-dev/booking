@@ -139,9 +139,12 @@ A rehearsal whose result is recorded only in a terminal scrollback has not been 
 bash deploy/tests/rehearsal-selftest.sh
 ```
 
-Builds a throwaway host in `mktemp -d`, stubs `php`, `composer` and `curl`, and runs cases 0–4 plus a
-smoke failure. It asserts exit codes **and** state: `current` unchanged after each refusal, moved after
-a success, restored after a rollback, and the two refusals that must happen before extraction.
+Builds a throwaway host in `mktemp -d`, stubs `php`, `composer` and `curl`, and runs cases 0–7: the
+five rehearsal cases, a smoke failure, the two directory layouts that must both be found (a host copy
+beside `.env`, and the repository's `deploy/` depth) with their refusal when neither holds one, and
+the first-deploy bootstrap (§6.3). It asserts exit codes **and** state: `current` unchanged after
+each refusal, moved after a success, restored after a rollback, and the refusals that must happen
+before extraction.
 
 This is regression cover for the ordering, not a substitute for the host rehearsal. It cannot tell you
 that the site came back; it tells you that a change which published before migrating, or moved
@@ -259,11 +262,67 @@ go-live, and it is not a question `release:gates` can answer.
 
 ---
 
+### 6.3 The first deploy to an environment with no schema — `--bootstrap`
+
+`deploy.sh` asks for the release gates at stage 6 and migrates at stage 7, deliberately: an
+unauthorised release must never move a schema. That order has one case it cannot serve, and the
+4 December assessment of the tree found it blocking the production cutover by construction. Four of
+the seven gates read tables the migrations create, so a host that has never migrated answers `open` —
+correctly, and naming the missing table since `88e4a80` — the deploy refuses, and the only way to
+make those tables exist is the migration the refusal prevents.
+
+The workaround that suggests itself, extract by hand and run `migrate`, is the one that produced the
+drift in §6.2: staging served code and schema that disagreed by ten migrations for two weeks because
+nothing recorded that the schema had moved.
+
+`--bootstrap` is that step, performed and recorded by the script:
+
+```bash
+deploy.sh --bootstrap <release-id> <artifact.zip> <sha256>
+```
+
+It runs stages 1–4 unchanged (verify the checksum, extract, compose, link `.env` and `var`), skips the
+pre-deployment backup **only** when nothing is serving — there is no schema to protect, and a backup
+of a database that does not exist would stop the one run that creates it — then runs `config:check`,
+migrates, verifies `migrate:status`, reports the gates against the tables it has just created, and
+stops.
+
+| It deliberately does not | Why |
+|---|---|
+| Ask the gates *before* migrating | That is the deadlock. They are reported after, when the answer describes something |
+| Publish anything | No asset copy, no entry point, no `current` move — the document root is byte-identical afterwards |
+| Close or credit a gate | The next deploy is an ordinary one and is refused while any gate is unmet; the harness asserts exactly that |
+| Run on a host that already serves | Bringing a serving host's schema forward is §6.2's repair, not a bootstrap, and the script refuses by name |
+
+Procedure for a new environment:
+
+1. Create `.env` (D-13 values), the database and the runtime user. `--bootstrap` refuses without
+   `.env`, and refuses an `APP_URL` that does not name the directory the script is standing in.
+2. `deploy.sh --bootstrap <id> <artifact.zip> <sha256>`.
+3. Take an encrypted backup now that a schema exists:
+   `releases/<id>/bin/console db:backup --require-encryption`.
+4. Complete the attestations the gate report names — policy content, retention flag, escalation
+   routes, the five appointments, and a recorded restore drill — through the application, in that
+   environment. Nothing carries across from a development database.
+5. Publish with the ordinary `deploy.sh <id> <artifact.zip> <sha256>`. It re-verifies, re-composes,
+   backs up, asks the gates, migrates (a no-op when nothing changed), and is the only path that moves
+   `current`. The backup uses the **release's own console**, because nothing is serving yet — refusing
+   there would make the first publish impossible on a host that had just been prepared for it, which
+   is the same deadlock one stage later.
+
+**Evidence:** case 7 in `deploy/tests/rehearsal-selftest.sh`. It asserts that a bootstrap extracts a
+release without moving `current`, leaves the document root byte-identical, writes a `bootstrap=` line
+to `deployments.log`, refuses a host that already serves, and — the property that matters — that the
+deploy immediately after it is still refused by an unmet gate.
+
 ## 7. What the rehearsal does not cover
 
 - **Schema.** A rollback restores code and prints `schema changes are not reversed`. Migrations are
   forward-only by design; the recovery for a bad migration is the pre-deployment encrypted backup,
   not a downgrade. The register records this as a deliberate choice, not as debt.
+- **The bootstrap against a real host.** Case 7 proves the control flow and the refusals; the first
+  real bootstrap is the production cutover itself, and it should be run with the same care as a
+  deploy because it creates the schema the release will serve from.
 - **Production.** Nothing here authorises a production deployment. Production runs the same script
   with `--target=production`, after the seven rotations in
   `credential-production-checklist.md` and the documented release authorisation §3.3 requires.
