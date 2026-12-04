@@ -25,6 +25,44 @@ secrets live in the credential register.
 **TLS:** terminated at the host, with HTTP redirected to HTTPS at the edge. The application does not
 redirect; it assumes the host does, which is why `APP_URL` must be the `https://` form.
 
+### The host this describes — confirmed 4 December 2026
+
+D-13 named the domain; it did not name the environment the domain points at. The owner has now
+confirmed the rest, and the credential register dates against these facts rather than against a
+workstation:
+
+| Item | Value |
+|---|---|
+| Host | `uk-shared01.dapanel.net`, DirectAdmin account `hakimevx` |
+| Application root | `/home/hakimevx/domains/booking.hakimerad.com` |
+| Database | `hakimevx_booking` |
+| Runtime database user | holds **no DDL rights**. Migrations are run by a separate, privileged act; the user the application connects as cannot alter a schema |
+| What serves there today | a static marketing page dated 6 November. **Replacing it is intended** |
+
+That last row is the one worth stating: "production" was previously a domain name pointing at a
+placeholder, so every credential row dated against it would have dated a staging or workstation change.
+See `credential-production-checklist.md` §0 for what that means for the register and §0.2 for the one
+credential deliberately left outstanding until the cutover.
+
+### One unresolved contradiction: the notification driver
+
+Two records disagree, and neither is mine to overrule:
+
+- **this page (D-13)** says production carries `NOTIFY_DRIVER=brevo`;
+- **the credential register and D-09**, as recorded in `credential-rotation.md` §5 and in the
+  `NOTIFY_HTTP_TOKEN` entry, treat the notification bridge as the **adopted** path.
+
+Nothing in the code forces the question: `notify:preflight` refuses `log` in production, not `brevo`, so
+either value deploys. The credential register defers `NOTIFY_BREVO_API_KEY` on the basis of the second
+record, with a review date, and prints the row by name on every gate run rather than hiding it.
+
+**Resolve it before the cutover, in one commit.** If `NOTIFY_DRIVER=brevo` is what production's `.env`
+will carry, then a Brevo key *is* in service on day one: delete the `deferred` block from the register
+entry and record `issued_on` for the day the key was issued. If the bridge is the transport, correct the
+`brevo` row above so the two records stop disagreeing. What must not happen is a deferral standing while
+production sends mail through the provider it deferred — that is the one way this register could say
+something false about production.
+
 ### How to confirm, rather than assume
 
 ```bash

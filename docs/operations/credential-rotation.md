@@ -31,7 +31,7 @@ Eight secrets, five of them environment variables:
 | `DB_PASSWORD` | `.env` | database | runtime database user | Engineering Lead |
 | `APP_SECRET` | `.env` | application | HMAC key behind the account-request throttle | Engineering Lead |
 | `BACKUP_ENCRYPTION_KEY` | `.env` | backup key | encrypts every archive; custody is D-08's subject | Engineering Lead |
-| `NOTIFY_BREVO_API_KEY` | `.env` | API | Brevo transactional email | Engineering Lead |
+| `NOTIFY_BREVO_API_KEY` | `.env` | API | Brevo transactional email — **deferred under D-09, out of service** (row 9) | Engineering Lead |
 | `NOTIFY_HTTP_TOKEN` | `.env` | API | bearer token for the notification bridge | Engineering Lead |
 | `PANEL_PASSWORD` | external | hosting | DirectAdmin panel **and** FTPS — one secret, two surfaces | Operations Lead |
 | `STAGING_BASIC_AUTH` | external | hosting | htpasswd in front of the staging site | Operations Lead |
@@ -121,9 +121,9 @@ Rotation is a change to a running system, so it is done in this order and not an
 | `DB_PASSWORD` | `php bin/console doctor` reports `db-connect`; `migrate:status` lists without error |
 | `APP_SECRET` | an account request twice from one address still throttles (the HMAC is derived, so a wrong value shows up as a lost counter, not an error) |
 | `BACKUP_ENCRYPTION_KEY` | `php bin/console db:backup --require-encryption` writes `*.enc`, then `db:restore-drill` on that file prints identical row counts |
-| `NOTIFY_BREVO_API_KEY` | `php bin/console outbox:dispatch` on a queued message returns a provider id rather than a 401, and `outbox:receipt` accepts it |
+| `NOTIFY_BREVO_API_KEY` | **deferred — nothing to validate while it is out of service.** When Brevo is adopted: `php bin/console outbox:dispatch` on a queued message returns a provider id rather than a 401, and `outbox:receipt` accepts it |
 | `NOTIFY_HTTP_TOKEN` | a dispatch to the configured bridge returns 2xx; a wrong token returns 401 rather than a retry storm |
-| `PANEL_PASSWORD` | sign in to the panel **and** connect over FTPS — they are the same secret, so verifying one verifies neither |
+| `PANEL_PASSWORD` | sign in to the panel **and** connect over FTPS — they are the same secret, so verifying one verifies neither. Rotated in the cutover window (§9.1), not before |
 | `STAGING_BASIC_AUTH` | `curl -I https://<staging>/` returns 401 without credentials and 200 with them |
 | `ADMIN_LOGIN` | sign in as the account and confirm the audit trail records the session |
 
@@ -198,22 +198,53 @@ paste into a report; the register says so rather than claiming a control that on
 
 ## 9. State, honestly
 
-| Item | State on 24 November 2026 |
-|---|---|
-| Register, with an accountable office per secret | Done — eight entries, eight offices |
-| Every environment key classified, both directions | Done, and guarded by tests |
-| Rotation on record for any credential | **None.** Every credential reports `unrecorded` |
-| Named custodian for any credential | **Two of eight.** The hosting pair, from the 26 November appointments. `--require-recorded` still fails |
-| Credentials kept out of source control | `.env` and `.env.*` are ignored; `.env.example` documents names only. The panel credential in `outputs/.staging-credentials.txt` is **outside** this repository and still on disk (S2) |
-| Panel and FTPS password rotated | **Not done** (S1). Under D-10 this is an exposure event that has already occurred. **Requested 26 November 2026**; the register carries `rotation_requested_on` and the row still reads `unobservable` |
-| Staging basic-auth rotated | **Not done.** Requested 26 November 2026, same custodian, same row state |
-| Backup key rotated | Not rotated; no rotation needed, and §8 governs it when one is |
-| Independent recovery copy of the backup key | **Placed 26 November 2026** at `C:\Users\dev\booking-recovery\backup-encryption.key`, named by `BACKUP_RECOVERY_KEY_FILE`. See §10 for what that does and does not achieve |
-| Rotate-before-release gate | `security:credentials --require-recorded` exists and currently exits 1, which is the true state |
+| Item | 24 November 2026 | 4 December 2026 |
+|---|---|---|
+| Register, with an accountable office per secret | Done — eight entries, eight offices | unchanged |
+| Every environment key classified, both directions | Done, and guarded by tests | unchanged |
+| Rotation on record for any credential | **None.** Every credential reports `unrecorded` | **Two of eight** — `APP_SECRET` (2026-11-26) and `STAGING_BASIC_AUTH` (2026-12-03). Five report `unrecorded`, one is deferred |
+| Named custodian for any credential | **Two of eight.** The hosting pair, from the 26 November appointments. `--require-recorded` still fails | **Eight of eight**, all from the 26 November approval |
+| Credentials kept out of source control | `.env` and `.env.*` are ignored; `.env.example` documents names only. The panel credential in `outputs/.staging-credentials.txt` is **outside** this repository and still on disk (S2) | unchanged, and S2 is still the reason the panel password is a live exposure |
+| Panel and FTPS password rotated | **Not done** (S1). Under D-10 this is an exposure event that has already occurred. **Requested 26 November 2026** | **Still not done, and now deliberately deferred to the cutover window** — see §9.1. `rotation_requested_on` retained; the row still reads `unobservable` |
+| Staging basic-auth rotated | **Not done.** Requested 26 November 2026, same custodian, same row state | **Done 2026-12-03**, verified against the host (§11 of the production checklist) |
+| `NOTIFY_BREVO_API_KEY` | In the register, no rotation on record | **Deferred under D-09** with a review date of 2027-03-04 — see §9.1 |
+| Backup key rotated | Not rotated; no rotation needed, and §8 governs it when one is | unchanged |
+| Independent recovery copy of the backup key | **Placed 26 November 2026** at `C:\Users\dev\booking-recovery\backup-encryption.key`, named by `BACKUP_RECOVERY_KEY_FILE`. See §10 for what that does and does not achieve | unchanged |
+| Rotate-before-release gate | `security:credentials --require-recorded` exists and currently exits 1, which is the true state | still exits 1, for five rows rather than six |
 
 The gap that matters is not the register. It is that **no credential in this system has a verifiable
 rotation history**, and the panel password is the one that has demonstrably left the building. The
 register makes both facts visible on every run; only the owner and Operations can close them.
+
+### 9.1 Two decisions taken on 4 December 2026, and the field they needed
+
+**Production is `booking.hakimerad.com`, on `uk-shared01.dapanel.net` (account `hakimevx`), against
+database `hakimevx_booking` with a runtime user that holds no DDL rights.** That was the open question
+behind every `unrecorded` row: a date entered before it was answered would have dated a staging or
+workstation change and filed it as a production fact.
+
+**`NOTIFY_BREVO_API_KEY` is deferred, not outstanding.** D-09 adopted the notification bridge
+(`NOTIFY_DRIVER=http`), so production sends nothing through Brevo and no value is in service to rotate.
+The register entry carries a `deferred` block — the decision, the reason, and a review date of
+2027-03-04 — and `release:gates` names the row while leaving it out of the count. The review date is the
+control: on that day the deferral lapses by itself, the row is an ordinary rotation gap again, and
+`--require-recorded` fails on it. A deferral that could not lapse would be the override flag §3.3 of the
+decision record forbids, wearing a different name.
+
+**The panel password is rotated after the cutover, knowingly.** It is still an exposure event: the value
+has been in a chat transcript and a plaintext file since 18 November, and it guards the DirectAdmin login
+and the FTPS account the deploy uploads over. Rotating it before the window would mean rotating it twice,
+because the deploy needs the current one; the window is where both surfaces can be verified together. The
+gate stays `partial` and names it until then. §0.2 of `credential-production-checklist.md` carries the
+reasoning and the cost.
+
+**A field came out of those decisions.** `issued_on` now sits beside `rotated_on`: a credential issued on
+a new environment has never been rotated, and recording it as a rotation would invent a replacement that
+never happened, while recording nothing would leave it permanently unrecorded until somebody rotated a
+value created minutes earlier. The 90-day interval runs from whichever date exists, and the report says
+which — `rotated <date>` or `issued <date>, never rotated`. Where both are present, a `rotated_on` earlier
+than the `issued_on` is refused at load, and a `deferred` block cannot sit beside either, because a secret
+cannot be simultaneously in service and out of it.
 
 ---
 
