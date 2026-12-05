@@ -302,8 +302,10 @@ Procedure for a new environment:
 3. Take an encrypted backup now that a schema exists:
    `releases/<id>/bin/console db:backup --require-encryption`.
 4. Complete the attestations the gate report names — policy content, retention flag, escalation
-   routes, the five appointments, and a recorded restore drill — through the application, in that
-   environment. Nothing carries across from a development database.
+   routes, the five appointments, and a recorded restore drill — in that environment. Nothing carries
+   across from a development database. Four of them are closed from administration screens that do not
+   exist yet, so each has a console twin (`content:publish`, `escalation:record`/`escalation:verify`,
+   `appointments:assign`) that calls the same use-case; see `release-gates.md` §5, "Closing a gate".
 5. Publish with the ordinary `deploy.sh <id> <artifact.zip> <sha256>`. It re-verifies, re-composes,
    backs up, asks the gates, migrates (a no-op when nothing changed), and is the only path that moves
    `current`. The backup uses the **release's own console**, because nothing is serving yet — refusing

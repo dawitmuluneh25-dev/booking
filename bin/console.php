@@ -43,6 +43,11 @@ use App\Console\DemoSeedCommand;
 use App\Console\ProvisionTestSchemaCommand;
 use App\Console\RetentionPurgeCommand;
 use App\Console\WithdrawContentCommand;
+use App\Console\AssignOperationalAppointmentCommand;
+use App\Console\PublishContentCommand;
+use App\Console\RecordEscalationRouteCommand;
+use App\Console\VerifyEscalationRouteCommand;
+use App\Validation\Validator;
 use App\Database\DemoSeedGuard;
 use App\Database\DemoSeeder;
 use App\Database\Migrator;
@@ -203,6 +208,46 @@ $extracted = [
     'escalation:seed-register' => static fn (Application $app): Command => new SeedEscalationRegisterCommand(
         new SeedEscalationRegister($app->escalationRoutes()),
     ),
+
+    // The four commands R-18 adds. Each one is the console twin of an administration screen, because four
+    // of the seven release gates are closed from screens that only exist once the release is published,
+    // and stage 6 of the deploy refuses to publish while a gate is unmet. Without these, a first deploy
+    // cannot pass the check that gates it — the same circle `--bootstrap` breaks for the schema, one stage
+    // later and with no schema to blame (deploy-rehearsal.md §6.3, 02-stabilization-action-plan.md §2.1).
+    //
+    // They are twins, not shortcuts: every rule, permission, validation and audit entry belongs to the
+    // use-case each one calls, so a page published here carries the same approver and effective date, and
+    // a route verified here carries the same named verifier, as one published or verified on the screen.
+    'content:publish' => static fn (Application $app): Command => new PublishContentCommand(
+        $app->users(),
+        $app->content(),
+    ),
+    'escalation:record' => static function (Application $app): Command {
+        return new RecordEscalationRouteCommand(
+            $app->users(),
+            $app->escalationRoutes(),
+            new Validator(),
+            $app->transaction(),
+            $app->auditTrail(),
+        );
+    },
+    'escalation:verify' => static function (Application $app): Command {
+        return new VerifyEscalationRouteCommand(
+            $app->users(),
+            $app->escalationRoutes(),
+            $app->transaction(),
+            $app->auditTrail(),
+        );
+    },
+    'appointments:assign' => static function (Application $app): Command {
+        return new AssignOperationalAppointmentCommand(
+            $app->users(),
+            $app->operationalAppointments(),
+            new Validator(),
+            $app->transaction(),
+            $app->auditTrail(),
+        );
+    },
     'backup:key-check' => static function (Application $app): Command {
         // KeyCustody is assembled here, at the composition root, with the same Config the
         // application booted with. The command used to build its own from dirname(__DIR__).
@@ -355,6 +400,15 @@ function helpText(): string
         '                                      staging differs only against a signed acceptance record.',
         '  php bin/console escalation:seed-register',
         '                                      Create the five D-06 route categories, empty and inactive',
+        '  php bin/console escalation:record <kind> --label=<x> --contact-name=<x> --contact-phone=<x>',
+        '                                      Fill in one route. Counts toward nothing until verified',
+        '  php bin/console escalation:verify <kind> [--id=<n>] --note="…" --actor=<email> --yes',
+        '                                      Record that a named person confirmed the route is answered',
+        '  php bin/console appointments:assign <role> --holder=<name> --deputy=<name>',
+        '                                      Name the holder and deputy for one D-07 appointment',
+        '  php bin/console content:publish <content-key> [--version=<v>] --actor=<email> --yes',
+        '                                      Publish a synced draft. It cannot supply an approval:',
+        '                                      the approver and dates come from the approved source file',
         '',
         'user:create prints a generated password once when --password is omitted.',
         'outbox:dispatch is meant to run from cron, never from a web request.',

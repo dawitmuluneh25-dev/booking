@@ -67,7 +67,6 @@ DB_HOST=localhost
 DB_PORT=3306
 DB_NAME=hakimevx_booking
 DB_USER=hakimevx_booking
-DB_PASSWORD=
 DB_CHARSET=utf8mb4
 
 NOTIFY_DRIVER=http
@@ -76,7 +75,7 @@ NOTIFY_HTTP_TOKEN=
 NOTIFY_HTTP_TIMEOUT=10
 NOTIFY_PRODUCTION_APPROVED=false
 
-RETENTION_DAYS=2555
+RETENTION_DAYS=2557
 RETENTION_SCHEDULE_ACTIVE=false
 
 DOCUMENT_STORAGE_PATH=var/private-uploads
@@ -86,7 +85,7 @@ TRACKING_LINK_TTL_MINUTES=10080
 ENV
 ```
 
-Now fill the four values that must not be typed into this document, and generate the two that nobody
+Now add the three values that must not be typed into this document, and generate the two that nobody
 needs to see:
 
 ```bash
@@ -94,15 +93,22 @@ needs to see:
 printf 'APP_SECRET=%s\n'  "$(openssl rand -base64 48 | tr -d '\n')" >> .env
 printf 'BACKUP_ENCRYPTION_KEY=%s\n' "$(openssl rand -base64 32 | tr -d '\n')" >> .env
 
-# Typed by the custodian, with read -s so it does not land in the shell history:
+# Typed by the custodian, with read -s so it does not land in the shell history. The heredoc above
+# deliberately carries no DB_PASSWORD line: the value is appended, so nothing in it — a `&`, a `/`, a
+# quote — has to survive sed or the shell. The old version wrote it to a temp file and spliced it in,
+# which left a copy of the secret on disk for as long as the shred took.
 read -rsp 'DB_PASSWORD: ' DB_PW; echo
-printf 'DB_PASSWORD=%s\n' "$DB_PW" > /tmp/.dbpw && unset DB_PW
-# (replace the empty DB_PASSWORD line rather than appending a second one:)
-sed -i "/^DB_PASSWORD=$/d" .env && cat /tmp/.dbpw >> .env && shred -u /tmp/.dbpw 2>/dev/null || rm -f /tmp/.dbpw
+printf 'DB_PASSWORD=%s\n' "$DB_PW" >> .env
+unset DB_PW
 
 chmod 640 .env
 ls -l .env
 ```
+
+`RETENTION_DAYS` is **2557**, corrected from 2555 on 5 December: a seven-year span that contains two leap
+days is 2557 days long, and 2555 would redact a medical record one or two days before the period the
+privacy notice promises. `Config::DEFAULT_RETENTION_DAYS` and `.env.example` both carry 2557, and this
+block now agrees with them.
 
 **Three notes, all of them controls rather than style:**
 
@@ -163,17 +169,45 @@ taken anyway. Verify it is encrypted (`.enc`) and non-trivial in size.
 ## 4. The attestations — the part no script can do
 
 The gate report names five owners and seven rows. Nothing transfers from a development database, so each
-of these is done through the application, as the role that owns it:
+of these is done in the environment being prepared, by the role that owns it:
 
 | Gate row | Who | What |
 |---|---|---|
 | Policy publication (D-01) | Legal / Data Protection | publish the three pages with approver and approval date |
 | Retention activation (D-02) | Legal / Data Protection | validation record for this build's fingerprint, then `RETENTION_SCHEDULE_ACTIVE=true` |
 | Intussusception sign-off (D-03) | Clinical Approver | the page is already gated on the recorded sign-off |
-| Escalation routes (D-06) | Operations / Clinical | `escalation:seed-register`, then activate and verify the five routes |
+| Escalation routes (D-06) | Operations / Clinical | `escalation:seed-register`, then record and verify the five routes |
 | Operational coverage (D-07) | Operations | holder **and** deputy for the five appointments |
 | Backup readiness | Engineering | the restore drill: `db:restore-drill --record` |
 | Credential readiness (D-10) | Operations Lead | the five outstanding rows, plus the D-08 recovery copy |
+
+**How the four site-dependent rows are closed before the site exists.** Four of these rows were closed
+only from administration screens, and the screens only exist once the release is published — while stage 6
+refuses to publish while a gate is unmet. Until 6 December that made the first deploy impossible by
+construction. Four console commands now close them in the prepared environment, each calling the same
+use-case its screen calls, so the permission, validation and audit entry are identical:
+
+```bash
+C=releases/20261205-012446/bin/console
+
+# D-01 and D-03. The approver, the approval date and the effective date come from
+# database/content/service-pages.php — the file Legal approves. This command cannot type one.
+$C content:sync
+$C content:publish policy.privacy --actor=<approver-email> --yes
+$C content:publish policy.booking --actor=<approver-email> --yes
+$C content:publish policy.referral --actor=<approver-email> --yes
+$C content:publish service.intussusception --actor=<approver-email> --yes
+
+# D-06. Recording is not verifying: a filled-in route counts only once somebody says who answered it.
+$C escalation:seed-register
+$C escalation:record primary --label="…" --contact-name="…" --contact-phone="+251…" --actor=<email> --yes
+$C escalation:verify primary --note="who confirmed the number, how, and when" --actor=<email> --yes
+# …the same pair for secondary, receiving_team, after_hours and technical_fallback
+
+# D-07. Coverage is a holder AND a deputy; recording a vacancy is allowed and is reported as uncovered.
+$C appointments:assign operations_lead --holder="…" --deputy="…" --actor=<email> --yes
+# …the same for the other four appointments
+```
 
 At the end: `releases/20261205-012446/bin/console release:gates` must report **7 of 7 met**. It is the
 same code the deploy asks, so there is no second opinion to shop for.

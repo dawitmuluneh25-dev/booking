@@ -72,21 +72,46 @@ credential.
 | Backup production readiness | Engineering / Operations | Encrypted archive **and** a recorded successful restore | `partial` — encrypted archive and key present; no drill result is stored anywhere |
 | Credential production readiness | Engineering / Owner | Register, rotation history, named custodians, recovery copy | `partial` — register and procedures exist; 8 rotations missing, 8 custodians unnamed, no recovery copy |
 
-## 5. Why three gates cannot go green from here
+## 5. Which gates cannot go green from here, and which command closes each one
 
-Two facts in the assessment are deliberately `null` — "unobservable" rather than "false":
+Two facts were once deliberately `null` — "unobservable" rather than "false". Neither is any more, and the
+distinction is worth keeping because a `null` now means something narrower:
 
-- **`appointmentsNamed`** — D-07 defines five appointments with titles and responsibilities and
-  deliberately names nobody. A name typed into a commit would be an identity engineering invented,
-  which that decision prohibits.
-- **`restoreDrillRecorded`** — `db:restore-drill` restores into a scratch schema, compares row counts,
-  prints its verdict, and stores none of it. That is a reasonable design for a one-off operation and a
-  poor one for a release gate; the gate therefore reports `partial` until a human records the result
-  in the release file.
+- **`appointmentsNamed`** — D-07 defines five appointments with titles and responsibilities and deliberately
+  names nobody; a name typed into a commit would be an identity engineering invented. Since migration 0048
+  the five appointments are rows, so the fact is a count of those with a holder *and* a deputy. It goes
+  green when somebody records real names, and stays `partial` only on a host that cannot see the table.
+- **`restoreDrillRecorded`** — `db:restore-drill` used to print its verdict and store none of it, which is a
+  reasonable design for a one-off and a poor one for a release gate. Since migration 0049 the drill writes
+  its own row after the row-count comparison passes, so a `null` here now means "this host cannot see the
+  table" rather than "no drill has run".
 
-And one is an attestation by construction: **`RETENTION_SCHEDULE_ACTIVE`**. The variable says the
-schedule may run; it cannot say that Legal validated anything. A gate that read the flag as proof would
-be asserting an approval on Legal's behalf.
+One is an attestation by construction: **`RETENTION_SCHEDULE_ACTIVE`**. The variable says the schedule may
+run; it cannot say that Legal validated anything. A gate that read the flag as proof would be asserting an
+approval on Legal's behalf, so the gate reads the validation record too, and `retention:plan` prints the
+schedule fingerprint that record has to quote.
+
+### Closing a gate
+
+Four gates are closed from administration screens, and the screens only exist once the release is
+published — while stage 6 of `deploy.sh` refuses to publish until every gate is met. Since 6 December each
+of those four also has a console command that calls the same use-case as its screen, so a first deploy can
+close them in the prepared environment:
+
+| Gate | Closed by |
+|---|---|
+| Policy publication | `content:sync`, then `content:publish policy.privacy` (and `policy.booking`, `policy.referral`) |
+| Intussusception activation | `content:publish service.intussusception` — refused without the recorded sign-off |
+| Retention activation | the validation record, then `RETENTION_SCHEDULE_ACTIVE=true` |
+| Escalation routes | `escalation:seed-register`, then `escalation:record` **and** `escalation:verify` per route |
+| Operational coverage | `appointments:assign` per appointment, with a holder and a deputy |
+| Backup readiness | `db:backup --require-encryption`, then `db:restore-drill --record` |
+| Credential readiness | the register's `issued_on`/`rotated_on` dates and the D-08 recovery copy |
+
+The console commands are twins, not shortcuts. `content:publish` cannot type an approver or an effective
+date — those arrive from `database/content/policy-pages.php`, the file Legal approves — and
+`escalation:verify` refuses an empty note, because "verified" with no statement of who confirmed what is the
+shape of evidence this project has refused three times.
 
 ## 6. Using it
 
