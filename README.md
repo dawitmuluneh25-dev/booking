@@ -327,7 +327,7 @@ The full deployment procedure is a separate runbook; the shape is:
 | `php bin/console outbox:dispatch [--limit=20]` | Deliver due notifications (cron) |
 | `php bin/console diag [--quiet]` | Print the operational checks (exits 1 on a failure); `--quiet` prints only failures |
 | `php bin/console logs:prune [--days=30] [--dry-run]` | Delete daily log files older than the window |
-| `php bin/console config:check` | Print the configuration facts `boot()` refuses to start without (exit 1 on error) |
+| `php bin/console config:check` | One line per key `.env.example` documents (32 of them), each with the policy its absence follows; exit 1 only on what stops a boot |
 | `php bin/console db:backup [--prune=14] [--require-encryption]` | Write a logical backup to `var/backups/`; encrypted when `BACKUP_ENCRYPTION_KEY` is set, and `--require-encryption` exits 2 rather than write a plaintext one |
 | `php bin/console db:backup --key` | Print a new `BACKUP_ENCRYPTION_KEY` and exit; storing nothing |
 | `php bin/console db:backups` | List backups with size, age, and whether each one is encrypted |

@@ -82,9 +82,35 @@ paragraph requiring a future commit.
 ### How to confirm, rather than assume
 
 ```bash
+php bin/console config:check         # every documented key, one line each
 php bin/console notify:preflight     # names the notification gaps
 php bin/console doctor               # environment, extensions, database, migrations
 ```
+
+`config:check` reports all **32** keys `.env.example` documents, in that file's order, and exits non-zero
+only on the findings that stop a boot. Each key carries a policy, and the policy decides what its absence
+means:
+
+| Policy | Absence is | Examples |
+|---|---|---|
+| required | an error — there is no default | `DB_NAME`, `DB_USER` |
+| production | a warning in production, unremarkable elsewhere | `APP_URL`, `DB_HOST`, `DB_PORT`, `DB_CHARSET`, `DB_PASSWORD` |
+| defaulted | fine, and the report names the default in force | `RETENTION_DAYS` → 2557 days, `NOTIFY_DRIVER` → log |
+
+Three things it catches that nothing else did, because the code around them is deliberately forgiving:
+
+- **A typo in `APP_ENV`.** `isProduction()` compares for the exact string, so `APP_ENV=prod` is *not*
+  production — which permits a debug error page and an insecure session cookie on a host that believes
+  otherwise. An unrecognised value is an error.
+- **A value that silently becomes a default.** `Env::int()` and `Env::bool()` fall back rather than fail, so
+  `DB_PORT=33o6` is 3306 and `RETENTION_SCHEDULE_ACTIVE=maybe` is false. The report says what was written
+  and what the application reads.
+- **A `NOTIFY_DRIVER` that is not a driver.** `Config::notificationDriver()` normalises an unknown name to
+  `log`, and `log` marks every message sent while writing it to a file.
+
+`ConfigurationCheck::KEYS` is the list, and `ConfigurationKeysTest` fails if it and `.env.example` ever
+disagree — adding a key to the documentation without a check is what produced the "four of thirty-two"
+gap this replaces.
 
 Then, signed in over HTTPS, check the response headers once:
 

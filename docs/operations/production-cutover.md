@@ -112,7 +112,9 @@ ls -l .env
   than inventing a path.
 - `RETENTION_SCHEDULE_ACTIVE=false` is correct today. It becomes `true` only when D-02's validation
   record covers this build; staging sat with the key **absent entirely** for two weeks, which is not the
-  same thing and was invisible to `config:check` (TD-CFG-01).
+  same thing and was invisible to `config:check` (TD-CFG-01). Since 5 December `config:check` reports this
+  key explicitly — `false (the schedule does not run)` or `absent — the documented default is false` — so
+  "absent" and "set to false" are now different lines rather than the same silence.
 - `NOTIFY_DRIVER=http` is the bridge, which is what the credential register defers Brevo against. If the
   cutover sets `brevo` instead, the register's deferral ends by itself on the next gate run and the key
   becomes an outstanding rotation — see `production-configuration.md`, "One unresolved contradiction".
