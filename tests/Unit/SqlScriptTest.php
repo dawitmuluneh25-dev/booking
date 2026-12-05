@@ -54,4 +54,62 @@ final class SqlScriptTest extends TestCase
     {
         self::assertSame([], SqlScript::split("-- nothing here\n"));
     }
+
+    /**
+     * The documented limitation, made detectable.
+     *
+     * `SqlScript` says it does not support stored procedures or `DELIMITER`. Saying so is not enough on
+     * a restore path: a dump exported by another tool carries both, the splitter cuts the body at the
+     * first semicolon inside it, and the restore fails *after* replaying part of the schema. Detection
+     * is what lets `DatabaseBackup` refuse before it executes anything.
+     */
+    public function testDetectsTheMysqlClientDelimiterCommand(): void
+    {
+        self::assertTrue(SqlScript::containsUnsupportedRoutines(
+            "DELIMITER ;;\nCREATE PROCEDURE p() BEGIN SELECT 1; END;;",
+        ));
+        self::assertTrue(SqlScript::containsUnsupportedRoutines("delimiter //\n"));
+        self::assertTrue(
+            SqlScript::containsUnsupportedRoutines("  DELIMITER $$\n"),
+            'leading whitespace is still the client command',
+        );
+    }
+
+    /** A routine can also arrive without `DELIMITER`, and its body carries its own semicolons. */
+    public function testDetectsStoredProgramsWhateverTheCaseAndDefiner(): void
+    {
+        self::assertTrue(SqlScript::containsUnsupportedRoutines('CREATE PROCEDURE p() BEGIN SELECT 1; END;'));
+        self::assertTrue(SqlScript::containsUnsupportedRoutines('create function f() returns int return 1;'));
+        self::assertTrue(SqlScript::containsUnsupportedRoutines(
+            'CREATE TRIGGER `t` BEFORE INSERT ON `x` FOR EACH ROW SET @a = 1;',
+        ));
+        self::assertTrue(SqlScript::containsUnsupportedRoutines(
+            'CREATE EVENT `e` ON SCHEDULE EVERY 1 DAY DO SELECT 1;',
+        ));
+        self::assertTrue(SqlScript::containsUnsupportedRoutines(
+            'CREATE DEFINER=`root`@`localhost` PROCEDURE p() BEGIN SELECT 1; END;',
+        ));
+    }
+
+    /** The whole point: an ordinary dump does not trip it, or the refusal would fire on every restore. */
+    public function testAnOrdinaryDumpIsNotMistakenForOneWithRoutines(): void
+    {
+        $ordinary = <<<'SQL'
+        -- Logical backup written by bin/console db:backup
+        CREATE TABLE `bookings` (`id` INT, `note` VARCHAR(255));
+        INSERT INTO `bookings` VALUES (1, 'call back; after lunch');
+        INSERT INTO `bookings` VALUES (2, 'CREATE TRIGGER is a note here; not a statement');
+        /* CREATE PROCEDURE inside a block comment is still a comment */
+        SQL;
+
+        self::assertFalse(SqlScript::containsUnsupportedRoutines($ordinary));
+        self::assertFalse(SqlScript::containsUnsupportedRoutines(''));
+    }
+
+    /** A commented-out delimiter is prose, not a client command. */
+    public function testACommentedDelimiterIsNotADefinition(): void
+    {
+        self::assertFalse(SqlScript::containsUnsupportedRoutines("-- DELIMITER ;;\nSELECT 1;"));
+        self::assertFalse(SqlScript::containsUnsupportedRoutines("# DELIMITER ;;\nSELECT 1;"));
+    }
 }

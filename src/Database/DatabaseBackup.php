@@ -269,6 +269,20 @@ final class DatabaseBackup
 
         $sql = $this->read($file);
 
+        // Refuse before anything is created or executed. A dump with routines in it is a dump this
+        // splitter cannot cut correctly, and the alternative to refusing is a restore that stops
+        // half-way with some tables replayed — which reads as a corruption rather than as a
+        // limitation. Nothing has been touched at this point, so the caller can retry safely.
+        if (SqlScript::containsUnsupportedRoutines($sql)) {
+            throw new RuntimeException(
+                'This dump defines a stored routine, trigger or event (or uses the mysql DELIMITER'
+                . ' command), which the restore splitter deliberately does not support. Nothing was'
+                . ' executed. Restore it with the mysql client instead:'
+                . ' `mysql <database> < dump.sql` — and if this archive was written by this application,'
+                . ' the schema has gained a routine and the dumper needs to learn to write one.'
+            );
+        }
+
         // An existing scratch database needs no DDL rights: most shared hosting
         // lets you create one from the control panel but not from SQL.
         $restored = $this->openTarget($target);

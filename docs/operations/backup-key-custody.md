@@ -51,6 +51,32 @@ nobody has been named.
 archive encrypted under an old key must remain restorable until it expires, which means the old key
 is destroyed only after the last archive it opens has expired or has been re-encrypted and verified.
 
+### What the restore path refuses
+
+`db:restore-drill` and `db:restore` replay a dump through `App\Database\SqlScript`, a hand-written statement
+splitter that understands quoted strings, escapes, backticked identifiers and comments. It does **not**
+understand stored routines: a `CREATE PROCEDURE`, `FUNCTION`, `TRIGGER` or `EVENT` body contains semicolons
+that belong to the body, and there is no way to tell them from statement terminators without parsing the
+body's dialect.
+
+Since 5 December 2026 that case is detected before anything is executed:
+
+```
+Restore drill failed: This dump defines a stored routine, trigger or event (or uses the mysql DELIMITER
+command), which the restore splitter deliberately does not support. Nothing was executed. Restore it with
+the mysql client instead: `mysql <database> < dump.sql` — and if this archive was written by this
+application, the schema has gained a routine and the dumper needs to learn to write one.
+```
+
+Two things follow. An archive written by this application never trips it, because the dumper writes tables
+and rows only — if one does, the schema has grown a routine and the dumper needs the same work. An archive
+exported by phpMyAdmin or `mysqldump` from another installation usually will, and the right tool for it is
+the `mysql` client, not this one.
+
+`tests/Feature/RestoreSplitterFixtureTest.php` restores a dump containing semicolons inside values, escaped
+quotes, comment markers inside data and a multi-line value, and compares the rows and their exact contents
+afterwards — the assertion that matters is the value read back, not the exit code.
+
 ## Restore-test log
 
 | Date | Archive restored | Key used | Performed by | Outcome |
