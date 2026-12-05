@@ -62,6 +62,7 @@ final class ReleaseGatesTest extends TestCase
             'stagingAcceptanceCovered' => [],
             'stagingAcceptanceCoversRecovery' => false,
             'schemaGaps' => [],
+            'databaseUnavailable' => null,
         ];
 
         /** @var array<string, mixed> $merged */
@@ -143,6 +144,9 @@ final class ReleaseGatesTest extends TestCase
                 : null,
             retentionValidationDetail: is_string($merged['retentionValidationDetail'])
                 ? $merged['retentionValidationDetail']
+                : null,
+            databaseUnavailable: is_string($merged['databaseUnavailable'])
+                ? $merged['databaseUnavailable']
                 : null,
         );
     }
@@ -346,6 +350,73 @@ final class ReleaseGatesTest extends TestCase
             'a gate that reads no table is unaffected by a gap in someone else\'s',
         );
         self::assertSame('partial', $this->gate('operational_coverage')['state'], 'no gap, no refusal');
+    }
+
+    /**
+     * HI-01. The collector used to die on an unopened connection — exit 255, a stack trace, absolute
+     * paths, and not one gate printed. The refusal was the right decision and an unusable report, and
+     * the deploy script could not tell "seven gates assessed" from "nothing was assessed".
+     *
+     * The four gates that count rows now say so, in the same shape as a missing table but with the
+     * sentence that sends the operator to `DB_HOST` rather than to the migrations.
+     */
+    public function testAnUnopenedConnectionRefusesTheRowsRatherThanCountingZero(): void
+    {
+        $down = [
+            'databaseUnavailable' => 'SQLSTATE[HY000] [2002] Connection refused',
+            // What the collector does when it cannot connect: every table it would have read is a gap.
+            'schemaGaps' => ['published_content', 'escalation_routes', 'operational_appointments'],
+        ];
+
+        $rowCounting = [
+            'policy_publication',
+            'intussusception_activation',
+            'escalation_routes',
+            'operational_coverage',
+        ];
+
+        foreach ($rowCounting as $id) {
+            $gate = $this->gate($id, $down);
+
+            self::assertSame('open', $gate['state'], $id . ' cannot be met without a connection');
+            self::assertStringContainsString('could not open a database connection', $gate['detail'], $id);
+            self::assertStringContainsString('SQLSTATE[HY000] [2002] Connection refused', $gate['detail'], $id);
+            // The distinction that matters: this is not "the table is missing", and the repair is not
+            // "apply the migrations".
+            self::assertStringNotContainsString('has no `', $gate['detail'], $id . ' must not blame the schema');
+            self::assertStringNotContainsString('Apply the migrations', $gate['detail'], $id);
+        }
+    }
+
+    /** What the sentence has to be worth: a reason the operator can act on, and the keys to look at. */
+    public function testTheConnectionSentenceNamesTheSettingsToCheck(): void
+    {
+        $detail = $this->gate('operational_coverage', [
+            'databaseUnavailable' => 'SQLSTATE[HY000] [2002] Connection refused',
+            'schemaGaps' => ['operational_appointments'],
+        ])['detail'];
+
+        foreach (['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER'] as $setting) {
+            self::assertStringContainsString($setting, $detail);
+        }
+
+        self::assertStringContainsString('Nothing was changed', $detail, 'a refusal must not read as a change');
+    }
+
+    /** A connection failure is not a blanket excuse: the gates that read files keep their own answers. */
+    public function testTheFileBackedGatesAnswerWithoutAConnection(): void
+    {
+        $down = [
+            'databaseUnavailable' => 'SQLSTATE[HY000] [2002] Connection refused',
+            'schemaGaps' => ['published_content', 'escalation_routes', 'operational_appointments'],
+        ];
+
+        foreach (['retention_activation', 'backup_readiness', 'credential_readiness'] as $id) {
+            $gate = $this->gate($id, $down);
+
+            self::assertStringNotContainsString('could not open a database connection', $gate['detail'], $id);
+            self::assertSame($this->gate($id)['state'], $gate['state'], $id . ' reads no table');
+        }
     }
 
     /** The two gates that read `published_content` both name it; neither borrows the other's table. */

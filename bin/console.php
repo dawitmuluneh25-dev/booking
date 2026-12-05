@@ -662,7 +662,19 @@ function reportReleaseGates(Application $app, array $options): int
         $target = \App\Domain\ReleaseGates::TARGET_STAGING;
     }
 
-    $report = (new \App\Domain\ReleaseGates(collectReleaseGateFacts($app), $target))->assess();
+    $facts = collectReleaseGateFacts($app);
+
+    // One line on stderr, because this is the difference between "the gates were assessed and four
+    // failed" and "four of them were never read". Both exit 1; only one of them is about the release.
+    if ($facts->databaseUnavailable !== null) {
+        fwrite(STDERR, 'Note: no database connection (' . $facts->databaseUnavailable . '). The gates that'
+            . ' count rows could not be assessed and are reported open rather than as zero; the ones that'
+            . ' read files still answered.' . PHP_EOL);
+        fwrite(STDERR, 'Nothing was changed by this run. `php bin/console config:check` reports the'
+            . ' configuration, and works without a database.' . PHP_EOL);
+    }
+
+    $report = (new \App\Domain\ReleaseGates($facts, $target))->assess();
 
     if (in_array('--json', $options, true)) {
         echo json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
@@ -724,7 +736,24 @@ function reportReleaseGates(Application $app, array $options): int
  */
 function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
 {
-    $pdo = $app->pdo();
+    // HI-01. `Application::boot()` does not connect — deliberately, so `help`, `config:check` and
+    // `db:backup --key` work on a host whose database is down. This function is the first thing that
+    // asks for a connection, and it used to ask without a net: an unreachable server produced an
+    // uncaught PDOException, exit 255, a stack trace and the absolute paths of the installation. The
+    // deploy script treats a non-zero exit as a refusal, so the *decision* was right and the *report*
+    // was useless — the operator got a crash where they needed a reason.
+    //
+    // The connection attempt is therefore the one place that catches. Everything downstream keeps
+    // working on facts that say "not observed", which is exactly what the gate is built to render.
+    $databaseUnavailable = null;
+
+    try {
+        $pdo = $app->pdo();
+    } catch (PDOException $failure) {
+        $pdo = null;
+        $databaseUnavailable = \App\Support\DatabaseFailure::summarise($failure);
+    }
+
     $config = new \App\Bootstrap\Config(dirname(__DIR__));
 
     // "Approved and published", not "in force". D-01's evidence is an approver, an approval date and a
@@ -735,9 +764,31 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
     // environment, and `ReleaseGates` turns it into a refusal that names the table rather than into a
     // count of zero, which would be indistinguishable from a gate that was actually assessed and failed.
     $schemaGaps = [];
-    $query = static function (string $table, string $sql) use ($pdo, &$schemaGaps): PDOStatement|false {
+    $query = static function (
+        string $table,
+        string $sql,
+    ) use (
+        $pdo,
+        &$schemaGaps,
+        &$databaseUnavailable
+): PDOStatement|false {
+        if ($pdo === null) {
+            // No connection was ever opened. Every table this collector asks about is unread, and the
+            // sentence for that is the connection one rather than a different table name per gate.
+            $schemaGaps[] = $table;
+
+            return false;
+        }
+
         try {
             return $pdo->query($sql);
+        } catch (PDOException $failure) {
+            // A connection that was open and then was not. Same class of fact as never having one, and
+            // the same report: the rows were not read, and the reason is the driver's first line.
+            $databaseUnavailable ??= \App\Support\DatabaseFailure::summarise($failure);
+            $schemaGaps[] = $table;
+
+            return false;
         } catch (Throwable) {
             $schemaGaps[] = $table;
 
@@ -991,6 +1042,7 @@ function collectReleaseGateFacts(Application $app): \App\Domain\ReleaseGateFacts
         stagingAcceptanceCovered: $acceptance->covered,
         stagingAcceptanceCoversRecovery: $acceptance->recoveryCopyAccepted,
         schemaGaps: array_values(array_unique($schemaGaps)),
+        databaseUnavailable: $databaseUnavailable,
     );
 }
 

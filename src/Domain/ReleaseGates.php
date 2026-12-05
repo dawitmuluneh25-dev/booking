@@ -147,9 +147,11 @@ final class ReleaseGates
 
         $report = [];
 
+        $databaseDown = $this->facts->databaseUnavailable;
+
         foreach (self::GATES as $gate) {
             $assessment = $assessments[$gate['id']];
-            $missing = $this->missingTableFor($gate['id']);
+            $table = self::tableFor($gate['id']);
 
             // Four of these gates count rows. On a database that is behind the code, the table those rows
             // live in does not exist yet — and the deploy script asks for the gates *before* it migrates,
@@ -159,10 +161,24 @@ final class ReleaseGates
             //
             // The gate cannot be met here, and it also cannot be reported as a count of zero: "0 of 5
             // routes verified" is a claim about the routes, when the truth is that nobody read them.
-            if ($missing !== null) {
+            if ($table !== null && $databaseDown !== null) {
+                // A connection that was never opened is the same class of fact as a table that is not
+                // there — the rows were not read — but a different sentence and a different repair. It
+                // used to be neither: the collector threw, the command died at 255 without printing a
+                // single gate, and the operator learned nothing they could act on (HI-01).
                 $assessment = [
                     'state' => 'open',
-                    'detail' => 'Cannot be assessed: this database has no `' . $missing . '` table, so the'
+                    'detail' => 'Cannot be assessed: this host could not open a database connection (`'
+                        . $databaseDown . '`), so the rows this gate counts were never read. Reported as open'
+                        . ' rather than as zero — an empty count would be a claim about the data, and this is'
+                        . ' the absence of one. Check DB_HOST, DB_PORT, DB_NAME and DB_USER in `.env`, confirm'
+                        . ' the server is running, then run this command again. Nothing was changed by this'
+                        . ' run.',
+                ];
+            } elseif ($table !== null && in_array($table, $this->facts->schemaGaps, true)) {
+                $assessment = [
+                    'state' => 'open',
+                    'detail' => 'Cannot be assessed: this database has no `' . $table . '` table, so the'
                         . ' evidence this gate counts is not there to read. Reported as open rather than as'
                         . ' zero — an empty count would be a claim, and this is the absence of one. Apply the'
                         . ' migrations to this environment first; the deploy path asks for the gates before'
@@ -183,22 +199,18 @@ final class ReleaseGates
      * The table a gate counts rows from, when it is one of the four that do.
      *
      * `retention_activation`, `backup_readiness` and `credential_readiness` read records and files rather
-     * than tables, so they keep their ordinary answer on a database that has none.
+     * than tables, so they keep their ordinary answer on a database that has none — and on a host that
+     * cannot reach one, which is why the sentence for an unopened connection is attached only to the
+     * gates that needed the rows.
      */
-    private function missingTableFor(string $gateId): ?string
+    private static function tableFor(string $gateId): ?string
     {
-        $table = match ($gateId) {
+        return match ($gateId) {
             'policy_publication', 'intussusception_activation' => 'published_content',
             'escalation_routes' => 'escalation_routes',
             'operational_coverage' => 'operational_appointments',
             default => null,
         };
-
-        if ($table === null) {
-            return null;
-        }
-
-        return in_array($table, $this->facts->schemaGaps, true) ? $table : null;
     }
 
     /**

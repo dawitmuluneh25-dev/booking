@@ -100,6 +100,15 @@ final readonly class ReleaseGateFacts
         public bool $stagingAcceptanceCoversRecovery = false,
         /** @var list<string> */
         public array $schemaGaps = [],
+        /**
+         * Set when this host could not reach the database at all, as one line from the driver.
+         *
+         * Distinct from `schemaGaps`, which names *tables* this database does not have yet. Both mean
+         * "the rows were never read", and both must stop a gate being reported as a count of zero —
+         * but the sentences are different, and so are the fixes: a gap is a migration to apply, this
+         * is a server, a port or a credential to check. Null means a connection was opened.
+         */
+        public ?string $databaseUnavailable = null,
     ) {
     }
 }

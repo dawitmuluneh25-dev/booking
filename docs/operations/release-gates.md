@@ -38,6 +38,28 @@ There is no `--force`, no override flag and no environment variable that closes 
 appointment cannot be reported as a pass. The detail text names the missing element, so nobody has to
 infer it from a status word.
 
+### When the rows could not be read at all
+
+Four of the seven gates count rows, so a host whose database is unreachable cannot answer them. Until 5
+December that case was not a report: `collectReleaseGateFacts()` threw, the command exited 255 without
+printing a gate, and the operator got a stack trace with the absolute paths of the installation (HI-01).
+The decision was right — a non-zero exit refuses the deploy — and the diagnosis was not.
+
+Now the connection is the one place that is caught. `release:gates` still exits 1, prints all seven rows,
+and the four that needed rows say:
+
+```
+Cannot be assessed: this host could not open a database connection (`SQLSTATE[HY000] [2002] …`), so the
+rows this gate counts were never read. Reported as open rather than as zero — an empty count would be a
+claim about the data, and this is the absence of one. Check DB_HOST, DB_PORT, DB_NAME and DB_USER in
+`.env`, confirm the server is running, then run this command again. Nothing was changed by this run.
+```
+
+The gates that read files and the credential register keep their ordinary answers, and a note on stderr
+says the run assessed less than it looks like it did. `open` here is the same state a missing table
+produces; the sentence, not the state, is what tells an operator whether to apply a migration or fix a
+credential.
+
 ## 4. Reading the output, gate by gate
 
 | Gate | Owner | What would make it `met` | State today |
