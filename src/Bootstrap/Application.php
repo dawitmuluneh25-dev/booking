@@ -174,6 +174,7 @@ use App\Repositories\PdoUserRepository;
 use App\Security\Auth;
 use App\Security\Gate;
 use App\Security\PasswordHasher;
+use App\Support\AssetVersions;
 use App\Support\Diagnostics;
 use App\Support\DiagnosticsFactory;
 use App\Support\Logger;
@@ -217,6 +218,12 @@ final class Application implements
 
         $config = new Config($root);
         date_default_timezone_set($config->timezone());
+
+        // `asset()` needs a document root to read the modification times it versions. It is set
+        // here, from the same Config the rest of the application reads, rather than guessed from
+        // `dirname(__DIR__)` inside the helper: a second source of truth for where the release
+        // lives is the defect R-08 removed from the console, and this is the same shape of bug.
+        AssetVersions::useRoot($config->publicRoot());
 
         // A production host that is misconfigured should fail here, once, with a message — not on
         // the first request that happens to reach the code the misconfiguration affects. In

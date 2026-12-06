@@ -66,11 +66,14 @@ if ($signedIn) {
              application is now rather than the booking funnel ADR-013 removed. */ ?>
     <meta name="description" content="<?= e($description ?? 'Interventional radiology referrals for registered clinicians.') ?>">
     <meta name="theme-color" content="#0f4c5c">
+    <?php /* Deliberately unversioned: the manifest decides the icons and start_url for every
+             later request, so `deploy/htaccess.production` revalidates it on every request
+             instead. A version query here would only pin a copy the browser then trusts. */ ?>
     <link rel="manifest" href="/manifest.webmanifest">
-    <link rel="icon" href="/assets/icons/icon-192.png" sizes="192x192" type="image/png">
-    <link rel="apple-touch-icon" href="/assets/icons/icon-192.png">
-    <link rel="stylesheet" href="/assets/css/app.css">
-    <script src="/assets/js/app.js" defer></script>
+    <link rel="icon" href="<?= e(asset('/assets/icons/icon-192.png')) ?>" sizes="192x192" type="image/png">
+    <link rel="apple-touch-icon" href="<?= e(asset('/assets/icons/icon-192.png')) ?>">
+    <link rel="stylesheet" href="<?= e(asset('/assets/css/app.css')) ?>">
+    <script src="<?= e(asset('/assets/js/app.js')) ?>" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>

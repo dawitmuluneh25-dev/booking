@@ -21,3 +21,14 @@ function e(mixed $value): string
 
     return htmlspecialchars($string, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
+
+/**
+ * A static file's URL, carrying its modification time as `?v=`.
+ *
+ * Exists so templates do not each have to remember the query, and so the version is
+ * derived from the file on disk rather than typed by hand. See `AssetVersions`.
+ */
+function asset(string $path): string
+{
+    return \App\Support\AssetVersions::url($path);
+}

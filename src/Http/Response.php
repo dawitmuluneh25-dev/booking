@@ -16,10 +16,26 @@ final class Response
     ) {
     }
 
-    /** @param array<string, string> $headers */
+    /**
+     * A page.
+     *
+     * `no-store` is not decoration. Without a `Cache-Control` at all, Apache sends only
+     * `Last-Modified`, which leaves the browser free to apply heuristic freshness — and every
+     * page here is either a session-bearing clinical screen or a form whose re-submission is a
+     * booking action. The service worker already refuses to cache HTML; this is the same
+     * decision made at the layer that a browser honours even when no worker is installed.
+     *
+     * Like `Content-Type`, it is a default rather than a parameter: `+` keeps left-hand keys,
+     * so a caller cannot silently make a clinical page cacheable.
+     *
+     * @param array<string, string> $headers
+     */
     public static function html(string $body, int $status = 200, array $headers = []): self
     {
-        return new self($status, ['Content-Type' => 'text/html; charset=UTF-8'] + $headers, $body);
+        return new self($status, [
+            'Content-Type' => 'text/html; charset=UTF-8',
+            'Cache-Control' => 'no-store',
+        ] + $headers, $body);
     }
 
     /** @param array<string, mixed> $payload */

@@ -81,10 +81,16 @@ AddType application/manifest+json .webmanifest
 # network-first for `/assets/`, but `fetch()` sits on top of the HTTP cache, so a
 # "fresh" fetch can be satisfied without a request leaving the device.
 #
-# These URLs carry no content hash, so the window is deliberately short. A fix that
-# waits five minutes is recoverable; a long max-age is not, short of asking every
-# user to clear their cache. Nothing here is scoped to `.php`: a `Header set` on PHP
-# responses would overwrite the `no-store` the document download sets for itself.
+# The `?v=` in these URLs comes from `asset()` (`src/Support/AssetVersions.php`), which
+# appends the file's modification time at render time. A corrected stylesheet therefore
+# arrives at a *different* URL on the next request, which is a cache miss in every layer
+# including the service worker's. The window stays short anyway, and deliberately: the
+# service worker precaches the bare `/assets/css/app.css` and friends, with no query, so
+# a long max-age here would pin exactly the copy nobody revalidates. `?v=` fixes the
+# version; this window bounds the blast radius if some future template forgets to use it.
+#
+# Nothing here is scoped to `.php`: a `Header set` on PHP responses would overwrite the
+# `no-store` that `Response::html()` and the document download set for themselves.
 <IfModule mod_headers.c>
     <FilesMatch "\.(css|png|svg)$">
         Header set Cache-Control "public, max-age=300, must-revalidate"
