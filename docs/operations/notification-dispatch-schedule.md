@@ -90,7 +90,8 @@ requires the provider's own identifier.
 ## 5. What this does not do
 
 - **It does not install the schedule.** It reports that the schedule is missing; installing it is a host
-  action.
+  action. The full list of commands that expect a scheduler, what a missed run costs, and whether two of
+  them can safely overlap is in `single-instance-contract.md`.
 - **It does not verify the bridge.** That is the contract document's §9.
 - **It does not prune its own ledger.** One row per five minutes is ~105,000 rows a year — small, but it
   should be pruned on the same retention review as the outbox. No purge path exists yet, deliberately: the

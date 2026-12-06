@@ -258,6 +258,10 @@ for a credential that has been exposed and not yet replaced.
 
 - **The change window and clinical cover.** §4 of the general instructions; a written agreement with a
   named person on call, and no deploy during consulting hours.
+- **The schedule.** `outbox:dispatch`, `notify:dispatch-check`, `diag --quiet`, `db:backup` and
+  `retention:purge` expect a scheduler on this host, and this procedure does not install one.
+  `single-instance-contract.md` lists them with their cadences, says what a missed run costs, and gives the
+  three commands that prove only one scheduler exists.
 - **HSTS at the edge.** The application cannot set `Strict-Transport-Security`; the vhost must. Staging
   was observed sending none.
 - **DNS.** The nameservers are `ns5`/`ns6.private-nameserver.net`. The domain already answers, so this is
