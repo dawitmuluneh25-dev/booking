@@ -12,12 +12,19 @@
 -- Restored by RestoreSplitterFixtureTest; the row count and the stored values are asserted
 -- afterwards, because a splitter that drops half a statement can still produce the right count.
 
+-- No COLLATE, deliberately. This dump is restored against whatever engine the suite runs on, and
+-- `utf8mb4_0900_ai_ci` is a MySQL 8 collation that MariaDB does not implement: naming it made this
+-- file unexecutable on the engine the clinic actually serves from, which is the drift CI's
+-- `database-parity` job exists to catch — and did, from `23b24dd` onward (TD-CICD-01). The server
+-- default is correct on both engines, and the splitter under test does not care about collation.
+-- `.tools/bootstrap.sql` still names it on purpose: that file is development-only and CI bypasses it
+-- when provisioning schemas (see the comment on that step in ci.yml).
 CREATE TABLE `__TABLE__` (
     `id` INT NOT NULL,
     `note` VARCHAR(255) NOT NULL,
     `body` TEXT NOT NULL,
     PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- A semicolon inside a single-quoted value, twice, and an escaped quote before each.
 INSERT INTO `__TABLE__` (`id`, `note`, `body`) VALUES
