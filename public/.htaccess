@@ -26,4 +26,9 @@ AddType application/manifest+json .webmanifest
     Header set X-Content-Type-Options "nosniff"
     Header set X-Frame-Options "DENY"
     Header set Referrer-Policy "strict-origin-when-cross-origin"
+
+    # The patch level is not public information (TD-SEC-02). Production gets the same line from
+    # deploy/htaccess.production, which stage 8 installs over this file; it is repeated here so a host
+    # served straight from public/ does not disclose it either.
+    Header unset X-Powered-By
 </IfModule>

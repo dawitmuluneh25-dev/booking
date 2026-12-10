@@ -125,4 +125,16 @@ AddType application/manifest+json .webmanifest
     Header always set X-Frame-Options "DENY"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
     Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+    # `X-Powered-By: PHP/8.3.37` was served on every response until today (TD-SEC-02). It names the
+    # exact patch level, which turns "is this host behind on PHP?" from a question into a fact a
+    # scanner can read, and it is the one header here that carries no benefit to anybody.
+    #
+    # `unset` rather than `set ""`: an empty header is still a header, and the strip has to remove the
+    # name from the response the PHP process is already building. This is the belt; the braces are
+    # `expose_php = Off` in the panel's PHP options for this domain, because PHP emits the header from
+    # the SAPI and a host that ignores mod_headers would restore it. Either alone is enough on this
+    # host; both are cheap, so both are set, and stage 9 reports which one is doing the work.
+    Header always unset X-Powered-By
+    Header unset X-Powered-By
 </IfModule>

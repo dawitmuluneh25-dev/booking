@@ -1,0 +1,31 @@
+# robots.txt — booking.hakimerad.com
+#
+# Static on purpose. It must answer before the front controller runs, and it is the one public document
+# whose whole job is to be read by something that is not a browser. Shipping it in `public/` means the
+# web server answers it from disk, so a PHP failure cannot take the crawl policy down with it.
+#
+# Until 10 December this file did not exist in the release, while the prototype's did (TD-SEO-01). With
+# no robots.txt there is no policy at all, and the default policy is "everything is crawlable": /login,
+# /admin and /my-referrals answer 403 to an anonymous caller today and would be indexed the moment one
+# of them started answering 200 to something.
+#
+# The sitemap URL names the production host. Staging serves this file too and advertises production's
+# sitemap; that is the harmless direction of the mistake — staging is behind HTTP authentication, so no
+# crawler that respects this file will fetch it anyway.
+
+User-agent: *
+Disallow: /api/
+Disallow: /auth/
+Disallow: /staff/
+Disallow: /admin/
+Disallow: /my-referrals
+Disallow: /login
+Disallow: /request-account
+Disallow: /forgot-password
+Disallow: /reset-password
+
+# Everything else is public and is listed in the sitemap: /, /services, /services/{slug}, /privacy,
+# /booking-policy.
+Allow: /
+
+Sitemap: https://booking.hakimerad.com/sitemap.xml
