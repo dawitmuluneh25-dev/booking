@@ -61,26 +61,6 @@ final class Response
     }
 
     /**
-     * A machine-read document a crawler is expected to fetch, and expected to be able to cache.
-     *
-     * `public, max-age=300` rather than `html()`'s `no-store`, and the difference is the point of
-     * having a separate factory: every other response here is either a session-bearing clinical
-     * screen or a form whose re-submission books something, and none of them may be stored. A sitemap
-     * is the opposite — it is public, it carries nothing personal, and it changes only when content is
-     * published. Reusing `html()` for it would have applied the session rule to a document that has no
-     * session, and hand-rolling the headers at the call site is how the rule gets forgotten instead.
-     *
-     * The charset is declared in the XML prolog, so it is not repeated in the header.
-     */
-    public static function xml(string $body, int $status = 200): self
-    {
-        return new self($status, [
-            'Content-Type' => 'application/xml; charset=UTF-8',
-            'Cache-Control' => 'public, max-age=300',
-        ], $body);
-    }
-
-    /**
      * A private file handed to one authorised reader.
      *
      * `attachment` by default: the default is what a browser does with a type it

@@ -564,7 +564,6 @@ APP_DIR="$H" bash "$DEPLOY_DIR/adopt-current-layout.sh" >/dev/null 2>&1
 OUT=$(run_deploy "$H" 20260202-000051 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
 expect_contains "$OUT" "smoke /procedures/biopsy-fnac -> /services/fnac 200" \
     "case 11 follows the hop when the destination is served"
-expect_contains "$OUT" "smoke /sitemap.xml 200" "case 11 probes the sitemap the prototype had"
 expect_contains "$OUT" "RELEASE 20260202-000051 OK" "case 11 publishes when every destination answers"
 
 # ---------------------------------------------------------------- summary

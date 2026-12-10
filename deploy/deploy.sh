@@ -160,8 +160,10 @@ status_of() {
 # signed-in one. Both are correct; 404 is not. `/how-it-works` and `/contact` leave the host, so they
 # carry no follow target — the redirect is the whole assertion.
 #
-# `/sitemap.xml` and `/robots.txt` are in the list because they were 404 for four days while nothing
-# noticed (TD-SEO-01). They are cheap and they are public.
+# `/sitemap.xml` and `/robots.txt` belong in this list and are deliberately absent for now: they were 404
+# for four days while nothing noticed (TD-SEO-01), and the release that adds them was withdrawn on
+# 10 December because it failed the suite. Probing them before they exist would fail every deploy for a
+# reason the deploy cannot fix. They go back in the same commit that brings the two files back.
 smoke_public() {
     local path codes follow fcodes code fcode accepted faccepted failed=0
     while read -r path codes follow fcodes; do
@@ -257,8 +259,6 @@ PUBLIC_URLS='
 / 200 - -
 /privacy 200,404 - -
 /booking-policy 200,404 - -
-/sitemap.xml 200 - -
-/robots.txt 200 - -
 /request 301 /request-account 200
 /referrers 301 /my-referrals 200,403
 /procedures 301 /services 200

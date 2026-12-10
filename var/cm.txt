@@ -1,0 +1,24 @@
+Withdraw the sitemap and robots.txt to get the suite green again
+
+Runs #102 and #103 failed on all three jobs at the test step, including #103
+whose commit touches only a Markdown file -- so the fault is in the PHP added
+with the sitemap, and it cannot be read: the job log needs an authenticated
+token and this workstation has no PHP to reproduce it.
+
+The owner's decision is green first, sitemap later. So this reverts the sitemap
+half of 0f11005: SitemapController, Response::xml(), the /sitemap.xml route,
+public/robots.txt and SitemapTest all come out. TD-SEO-01 goes back to open in
+the register rather than being quietly left closed.
+
+What stays is what cannot have caused it. The two document-root header edits
+(Header always unset X-Powered-By) are .htaccess text that no PHP test reads,
+so TD-SEC-02's artifact-side half ships. W2, W8 and -BuildOnly are untouched.
+
+The two URL rows for /sitemap.xml and /robots.txt come out of PUBLIC_URLS as
+well, and for the same reason they were added: probing a URL that does not exist
+would fail every deploy for a reason the deploy cannot fix. They return in the
+same commit that brings the files back, which is the point of keeping them in
+one place.
+
+Diagnosis still owed: the failing assertion. php vendor/bin/phpunit
+--testsuite=Unit --filter SitemapTest, or the annotation text from run #103.
