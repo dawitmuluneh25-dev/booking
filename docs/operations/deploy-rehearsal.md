@@ -139,13 +139,20 @@ A rehearsal whose result is recorded only in a terminal scrollback has not been 
 bash deploy/tests/rehearsal-selftest.sh
 ```
 
-Builds a throwaway host in `mktemp -d`, stubs `php`, `composer` and `curl`, and runs cases 0–10: the
+Builds a throwaway host in `mktemp -d`, stubs `php`, `composer` and `curl`, and runs cases 0–11: the
 five rehearsal cases, a smoke failure, the two directory layouts that must both be found (a host copy
 beside `.env`, and the repository's `deploy/` depth) with their refusal when neither holds one, the
-first-deploy bootstrap (§6.3), the document-root rules (case 8), a published URL that 404s (case 9) and
-the artifact's provenance stamp (case 10). It asserts exit codes **and** state: `current` unchanged after
-each refusal, moved after a success, restored after a rollback, and the refusals that must happen
-before extraction.
+first-deploy bootstrap (§6.3), the document-root rules (case 8), a published URL that 404s (case 9),
+the artifact's provenance stamp (case 10), and a redirect whose **destination** is broken (case 11). It
+asserts exit codes **and** state: `current` unchanged after each refusal, moved after a success,
+restored after a rollback, and the refusals that must happen before extraction.
+
+Case 11 exists because case 9 was not enough, and the difference is the whole lesson of 10 December.
+Case 9 makes `/procedures` itself answer 404; case 11 leaves the redirect working and breaks
+`/services/fnac` behind it, which is the state the live site was actually in. The stub takes the path
+from the last argument — the URL — rather than from a substring of the command line, so a probe for
+`/request` cannot be satisfied by `/request-account`; that is what lets a destination be broken
+independently of its redirect.
 
 This is regression cover for the ordering, not a substitute for the host rehearsal. It cannot tell you
 that the site came back; it tells you that a change which published before migrating, or moved
@@ -318,7 +325,7 @@ release without moving `current`, leaves the document root byte-identical, write
 to `deployments.log`, refuses a host that already serves, and — the property that matters — that the
 deploy immediately after it is still refused by an unmet gate.
 
-### 6.4 The three defects the first production release found
+### 6.4 The four defects the first production release found
 
 The rehearsal above proves the script refuses where it says it refuses. It did not, and could not, prove
 that the artifact contained everything the host needs — and on 10 December, publishing to
@@ -330,6 +337,12 @@ now cover them exist for these specific failures, not for completeness.
 | **TD-BLD-02** — an artifact could not be traced to a commit | The deployed zip had been assembled by hand on the host from an older artifact plus one file fetched from GitHub. Nothing in the pipeline said so; the fact lived in a conversation | `deploy.ps1` writes a `RELEASE` file (release id, environment, commit, dirty count, build time) into the artifact and refuses a dirty working tree without `-AllowDirty`. `deploy.sh` stage 1 prints it before extracting, and says *"cannot be traced to a commit"* when it is absent. Case 10 |
 | **TD-BLD-03** — the redirect map could never ship | `deploy/` was excluded from the artifact and stage 8 preserved whatever `.htaccess` the host had, so the production map was a manual copy. Five indexed URLs returned 404 after a deploy that printed `RELEASE … OK` | `deploy/` ships three files (`htaccess.production`, `htaccess.staging`, `entrypoint.php`); stage 8 installs the one for the target when it differs, keeps the previous file in `var/backups/`, refuses one whose `AuthUserFile` is absent, and honours `SKIP_HTACCESS=1`. Case 8 |
 | **TD-DEP-02** — the smoke checked the wrong URLs | Stage 9 probed `/`, `/healthz`, `/login`, `/admin` — the four paths its author chose — and none of the ten the public was given | Stage 9 probes the published set: three served pages (200) and the seven legacy paths (301). A 404 on any of them fails the release. Case 9 |
+| **TD-DEP-03** — and then it stopped at the 301 | The fix above asserted the redirect and never fetched its destination, so the release went on reporting OK while `/procedures/biopsy-fnac` and `/procedures/abscess-drainage` redirected correctly into a 404. Third instance in one day of checking the surface instead of the outcome | Each row carries its destination, the hop is fetched with the same credentials, and a dead target fails with *"the redirect is correct and its destination is not: a cached 301 into a 404"*. `/sitemap.xml` and `/robots.txt` joined the set at the same time. Case 11 |
+
+**The fourth defect is the one that generalises:** three of these four were a check that passed
+something it had not looked at, and the fix each time was to assert where the answer ends rather than
+that a step was taken. A redirect is not a page, an `.htaccess` in the repository is not a rule on the
+host, and a `RELEASE` stamp in a build log is not provenance inside the artifact.
 
 One rule follows from TD-BLD-02 and is worth stating separately, because it is the trap rather than the
 defect: **`releases/<id>/` is derived state.** Stage 2 re-extracts the artifact over it on every deploy, so a
