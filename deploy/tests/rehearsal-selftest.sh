@@ -110,16 +110,36 @@ cat > "$STUBS/curl" <<'STUB'
 #!/bin/bash
 # curl stub: prints the status code, like curl -w '%{http_code}'.
 #
-# Per path, because the four smoke probes do not share an answer: /admin is expected to be 403 and
-# returning 200 for it is exactly the failure the probe exists to catch. Returning 200 for everything
-# made a correct deploy look unhealthy, which is why this case could never pass.
+# Per path, because the smoke probes do not share an answer: /admin is expected to be 403, the seven
+# legacy URLs are expected to be 301, and returning 200 for everything made a correct deploy look
+# unhealthy — which is why that case could never pass. The path is taken from the last argument (the
+# URL) rather than from a substring match on the whole command line, so `/request` cannot be satisfied
+# by a probe for `/request-account`.
+#
+#   STUB_SMOKE_CODE  overrides every path, for "the site is down"
+#   STUB_SMOKE_404   makes one path 404, which is how the 10 December regression is reproduced here
 if [ -n "${STUB_SMOKE_CODE:-}" ]; then
     printf '%s' "$STUB_SMOKE_CODE"
     exit 0
 fi
 
-case "$*" in
-    */admin) printf '403' ;;
+url="${!#}"
+host_stripped="${url#*://}"
+case "$host_stripped" in
+    */*) path="/${host_stripped#*/}" ;;
+    *)   path="/" ;;
+esac
+path="${path%%\?*}"
+
+if [ -n "${STUB_SMOKE_404:-}" ] && [ "$path" = "${STUB_SMOKE_404}" ]; then
+    printf '404'
+    exit 0
+fi
+
+case "$path" in
+    /admin) printf '403' ;;
+    /request|/referrers|/procedures|/procedures/biopsy-fnac|/procedures/abscess-drainage|/how-it-works|/contact)
+        printf '301' ;;
     *) printf '200' ;;
 esac
 exit 0
@@ -134,6 +154,23 @@ export URL="https://staging.example.test"
 
 # Builds a throwaway host: shared .env and var/, one complete release already serving, a document
 # root with the pre-adoption copy of index.php, and one good artifact.
+# Either archiver will do; neither being present is a failure of the harness rather than a silent
+# skip, because a harness that quietly does nothing is worse than no harness. Factored out because the
+# cases that rebuild an artifact after editing its source need the same entry set.
+archive() {
+    local src="$1" out="$2"
+    rm -f "$out"
+    if command -v zip >/dev/null 2>&1; then
+        ( cd "$src" && zip -qr "$out" . )
+    elif command -v python3 >/dev/null 2>&1; then
+        # shellcheck disable=SC2046  # the file list has to split into arguments
+        ( cd "$src" && python3 -m zipfile -c "$out" $(find . -type f | sed 's|^\./||' | sort | tr '\n' ' ') )
+    else
+        echo "this harness needs zip or python3 to build an artifact" >&2
+        exit 1
+    fi
+}
+
 new_host() {
     local host="$1"
 
@@ -159,21 +196,22 @@ new_host() {
 
     # A release artifact: public/index.php and bin/console are the two things deploy.sh insists on.
     local src="$host/.artifact"
-    mkdir -p "$src/public" "$src/bin"
+    mkdir -p "$src/public" "$src/bin" "$src/deploy"
     printf '<?php // new release\n' > "$src/public/index.php"
     printf '#!/bin/sh\n' > "$src/bin/console"
     printf '{"name":"selftest/selftest"}\n' > "$src/composer.json"
 
-    # Either archiver will do; neither being present is a failure of the harness rather than a
-    # silent skip, because a harness that quietly does nothing is worse than no harness.
-    if command -v zip >/dev/null 2>&1; then
-        ( cd "$src" && zip -qr "$host/artifact.zip" . )
-    elif command -v python3 >/dev/null 2>&1; then
-        ( cd "$src" && python3 -m zipfile -c "$host/artifact.zip" public bin composer.json )
-    else
-        echo "this harness needs zip or python3 to build an artifact" >&2
-        exit 1
-    fi
+    # The two things the artifact now has to carry, and did not on 10 December: the document-root rules
+    # the host installs (TD-BLD-03) and the stamp that says which commit produced it (TD-BLD-02).
+    # Both are in the default fixture so every deploy case exercises the install path; the cases that
+    # need them absent or different rebuild the artifact.
+    printf '# shipped production rules\n' > "$src/deploy/htaccess.production"
+    printf '# shipped staging rules\n' > "$src/deploy/htaccess.staging"
+    printf '<?php // entry point stub\n' > "$src/deploy/entrypoint.php"
+    printf 'release=fixture\nenvironment=staging\ncommit=abcdef0123456789\ndirty=0\nbuilt=2026-02-02T00:00:00Z\n' \
+        > "$src/RELEASE"
+
+    archive "$src" "$host/artifact.zip"
 
     cp "$host/artifact.zip" "$host/artifact-corrupt.zip"
     printf 'x' | dd of="$host/artifact-corrupt.zip" bs=1 seek=40 count=1 conv=notrunc 2>/dev/null
@@ -400,6 +438,104 @@ APP_DIR="$H" bash "$DEPLOY_DIR/adopt-current-layout.sh" >/dev/null 2>&1
 OUT=$(run_deploy "$H" --bootstrap 20260202-000011 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
 expect_contains "$OUT" "already serves" "bootstrap refuses a host that already serves a release"
 expect_eq "$(current_of "$H")" "$H/releases/20260101-000000" "and leaves what is serving untouched"
+
+# ---------------------------------------------------------------- case 8
+
+echo "case 8 — the document root's rules come from the release, and the previous file is kept"
+
+# TD-BLD-03. The rules were environment-owned in the strict sense: the artifact did not carry them and
+# deploy.sh preserved whatever was in public_html, so the redirect map arrived by hand once and any
+# later change arrived never. The properties worth asserting are the ones that make installing them
+# safe: it happens from the artifact, the file it replaces is kept, it is idempotent, it refuses a file
+# whose AuthUserFile is absent, and an older artifact without deploy/ still deploys.
+H="$WORK/host8"
+new_host "$H"
+APP_DIR="$H" bash "$DEPLOY_DIR/adopt-current-layout.sh" >/dev/null 2>&1
+cp "$H/.artifact/deploy/htaccess.staging" "$H/shipped-rules"
+
+OUT=$(run_deploy "$H" 20260202-000020 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
+expect_contains "$OUT" "installed deploy/htaccess.staging" "case 8 installs the rules the artifact carries"
+if cmp -s "$H/public_html/.htaccess" "$H/shipped-rules"; then
+    ok "case 8 public_html/.htaccess is the shipped file byte for byte"
+else
+    bad "case 8 public_html/.htaccess is the shipped file byte for byte" "content differs from the artifact"
+fi
+if ls "$H"/var/backups/htaccess-*.bak >/dev/null 2>&1; then
+    if cmp -s "$(ls "$H"/var/backups/htaccess-*.bak | head -1)" <(printf 'BASIC\n'); then
+        ok "case 8 kept the file it replaced, in var/backups"
+    else
+        bad "case 8 kept the file it replaced, in var/backups" "the backup is not the previous .htaccess"
+    fi
+else
+    bad "case 8 kept the file it replaced, in var/backups" "no htaccess-*.bak written"
+fi
+
+OUT=$(run_deploy "$H" 20260202-000021 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
+expect_contains "$OUT" "already matches deploy/htaccess.staging" "case 8 is idempotent, and says so"
+
+# A shipped file that names a credential store this host does not have. Installing it would fail every
+# request on staging, which is a worse outcome than a stale redirect map.
+printf 'AuthUserFile /home/hakimevx/domains/absent/.htpasswd\nRequire valid-user\n' \
+    > "$H/.artifact/deploy/htaccess.staging"
+archive "$H/.artifact" "$H/artifact-auth.zip"
+OUT=$(run_deploy "$H" 20260202-000022 "$H/artifact-auth.zip" "$(sha_of "$H/artifact-auth.zip")")
+expect_contains "$OUT" "which does not exist here" "case 8 refuses rules whose AuthUserFile is absent"
+if cmp -s "$H/public_html/.htaccess" "$H/shipped-rules"; then
+    ok "case 8 left the working rules in place when it refused"
+else
+    bad "case 8 left the working rules in place when it refused" "public_html/.htaccess was overwritten"
+fi
+
+# An artifact built before deploy/ shipped in it must still deploy — the release is not held hostage to
+# a stale build — but the deploy has to say the map is unverified rather than implying it installed it.
+rm -rf "$H/.artifact/deploy"
+archive "$H/.artifact" "$H/artifact-norules.zip"
+OUT=$(run_deploy "$H" 20260202-000023 "$H/artifact-norules.zip" "$(sha_of "$H/artifact-norules.zip")")
+expect_contains "$OUT" "carries no deploy/htaccess.staging" "case 8 names an artifact that cannot install rules"
+expect_contains "$OUT" "redirect map is not verified" "case 8 says what that leaves unverified"
+
+# ---------------------------------------------------------------- case 9
+
+echo "case 9 — a published URL that 404s fails the deploy, even though the four probes pass"
+
+# The 10 December failure exactly: `/`, `/healthz`, `/login` and `/admin` all answered correctly while
+# five sitemap URLs returned 404, because stage 9 checked the paths its author chose rather than the
+# ones the public was given. STUB_SMOKE_404 reproduces it without a host.
+H="$WORK/host9"
+new_host "$H"
+APP_DIR="$H" bash "$DEPLOY_DIR/adopt-current-layout.sh" >/dev/null 2>&1
+
+OUT=$(STUB_SMOKE_404=/procedures run_deploy "$H" 20260202-000030 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
+expect_contains "$OUT" "smoke /procedures expected 301, got 404" "case 9 names the URL that broke"
+expect_contains "$OUT" "SMOKE FAILED" "case 9 reports the release as unhealthy"
+expect_contains "$(cat "$H/var/logs/deployments.log" 2>/dev/null)" "result=smoke-failed" "case 9 records the failure"
+
+# And the same artifact passes when the URL answers, so the check is about the site rather than about
+# the harness being unable to succeed.
+H="$WORK/host9-ok"
+new_host "$H"
+APP_DIR="$H" bash "$DEPLOY_DIR/adopt-current-layout.sh" >/dev/null 2>&1
+OUT=$(run_deploy "$H" 20260202-000031 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
+expect_contains "$OUT" "smoke /procedures 301" "case 9 passes when the legacy URL redirects"
+expect_contains "$OUT" "smoke /privacy 200" "case 9 passes when the policy page is served"
+expect_contains "$OUT" "RELEASE 20260202-000031 OK" "case 9 publishes when every published URL answers"
+
+# ---------------------------------------------------------------- case 10
+
+echo "case 10 — the deploy prints which commit the artifact came from, and when it cannot"
+
+H="$WORK/host10"
+new_host "$H"
+APP_DIR="$H" bash "$DEPLOY_DIR/adopt-current-layout.sh" >/dev/null 2>&1
+
+OUT=$(run_deploy "$H" 20260202-000040 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
+expect_contains "$OUT" "built  release=fixture" "case 10 prints the artifact's stamp before extracting it"
+expect_contains "$OUT" "commit=abcdef0123456789" "case 10 prints the commit the artifact was built from"
+
+rm -f "$H/.artifact/RELEASE"
+archive "$H/.artifact" "$H/artifact-nostamp.zip"
+OUT=$(run_deploy "$H" 20260202-000041 "$H/artifact-nostamp.zip" "$(sha_of "$H/artifact-nostamp.zip")")
+expect_contains "$OUT" "cannot be traced to a commit" "case 10 refuses to imply provenance it does not have"
 
 # ---------------------------------------------------------------- summary
 

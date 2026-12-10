@@ -31,6 +31,19 @@
 # schema moves, migrations run before the symlink moves, and the symlink moves before smoke. Every
 # one of those is a point at which the previous release is still the one being served.
 #
+# Two stages changed on 10 December after the first production release, and both changed because the
+# deploy reported OK over a site that was partly broken:
+#
+#   * stage 8 installs the document-root rules from deploy/htaccess.<target> in the artifact, keeping the
+#     file it replaces in var/backups. It used to preserve whatever .htaccess the host already had,
+#     which made the production redirect map a manual step — and manual steps are not repeated
+#     (TD-BLD-03).
+#   * stage 9 smokes the ten published URLs, not only the four this script's author chose. Five of the
+#     seven legacy paths were 404 at the moment `RELEASE … OK` was printed (TD-DEP-02).
+#
+# Stage 1 also prints the artifact's `RELEASE` stamp, so a release can be traced to a commit. An
+# artifact without one still deploys, and says that it cannot be traced (TD-BLD-02).
+#
 # --bootstrap serves the one case that order cannot: an environment with no schema yet. Stage 6 asks
 # for the release gates, and several of them read tables the migrations create, so a host that has
 # never migrated answers "open" — correctly — and the deploy refuses. A first deploy can therefore
@@ -119,6 +132,64 @@ smoke() {
     echo "  smoke $path $code"
     return 0
 }
+
+# Every published URL, not the ones this script happened to think of. Returns non-zero if any row
+# answered something it does not accept; a 404 that an intake row tolerates is reported, not swallowed.
+smoke_public() {
+    local path codes code accepted failed=0
+    while read -r path codes; do
+        [ -n "${path:-}" ] || continue
+        if [ -n "${STAGING_AUTH_USER:-}" ]; then
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
+                -u "${STAGING_AUTH_USER}:${STAGING_AUTH_PASS:-}" "$URL$path")
+        else
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL$path")
+        fi
+
+        accepted=no
+        case ",$codes," in *",$code,"*) accepted=yes ;; esac
+
+        if [ "$accepted" = yes ]; then
+            echo "  smoke $path $code"
+            if [ "$code" = "404" ]; then
+                echo "        gate 1 has not published this page; content:publish is what serves it"
+            fi
+        else
+            echo "  smoke $path expected $codes, got $code"
+            failed=1
+        fi
+    done <<EOF
+$PUBLIC_URLS
+EOF
+    return $failed
+}
+
+# The URLs the public was given, and what each must answer.
+#
+# The four probes in stage 9 are the paths whoever wrote this script chose: `/`, `/healthz`, `/login`,
+# `/admin`. On 10 December all four answered as expected while five of the site's own sitemap URLs
+# returned 404, because `deploy/` was not in the artifact and the redirect map therefore could not be
+# installed. The release printed OK over a site whose printed referral cards were broken. A harness
+# that tests what its author thought of is a harness that cannot catch an omission, which is the only
+# kind of failure that matters here.
+#
+# So the set below is the published URL list, not a sample of it. A row is "path accepted[,accepted]".
+# `/privacy` and `/booking-policy` accept 404 because gate 1 decides whether content is published and
+# a staging host may legitimately deploy before it is; the 404 is reported with the reason rather than
+# hidden, because the alternative — failing a deploy over unpublished content — teaches operators to
+# ignore a red smoke.
+PUBLIC_URLS='
+/ 200
+/privacy 200,404
+/booking-policy 200,404
+/request 301
+/referrers 301
+/procedures 301
+/procedures/biopsy-fnac 301
+/procedures/abscess-drainage 301
+/how-it-works 301
+/contact 301
+'
 
 # The console of whatever is serving right now. Before this scheme existed the code sat directly
 # in APP_DIR, and that fallback is what lets the first release take a backup of its own database.
@@ -245,6 +316,68 @@ publish_entry_point() {
     return 0
 }
 
+# The document root's rewrite rules, installed from the release instead of inherited from the host.
+#
+# Until this existed the rules were environment-owned in the worst sense: `deploy.sh` preserved
+# whatever `.htaccess` was already in `public_html` and the artifact did not carry the production
+# file, so the map was copied onto the host by hand at cutover. That worked once. On the next deploy
+# the rules would stay (they are preserved, after all) but any change to them would not arrive, and a
+# host that was ever published without the manual step served 404 on seven URLs — which is exactly
+# what happened on 10 December.
+#
+# Three refusals, each for a failure that costs a site rather than a run:
+#
+#   * the artifact ships no file for this target — say so by name, keep what is installed, and do not
+#     pretend the rules are current. An older artifact stays deployable.
+#   * the shipped file names an `AuthUserFile` this host does not have — install nothing. On staging
+#     that file is what makes every credential fail, and a deploy that breaks sign-in to refresh a
+#     redirect map has traded a small problem for a larger one.
+#   * `SKIP_HTACCESS=1` — someone is deliberately managing the file by hand.
+#
+# The previous file is kept under var/backups with a timestamp, because the one thing worse than not
+# installing new rules is installing them with no way back.
+install_document_root_rules() {
+    local target="$1"
+    local shipped="$RELEASES/$ID/deploy/htaccess.$target"
+    local installed="$PUBLIC_HTML/.htaccess"
+    local authpath backup
+
+    if [ "${SKIP_HTACCESS:-0}" = "1" ]; then
+        echo "  .htaccess SKIP_HTACCESS=1 — public_html keeps the rules it has"
+        return 0
+    fi
+
+    if [ ! -f "$shipped" ]; then
+        echo "  .htaccess this artifact carries no deploy/htaccess.$target"
+        echo "            keeping the installed file; the redirect map is not verified by this deploy"
+        return 0
+    fi
+
+    authpath=$(sed -n 's/^[[:space:]]*AuthUserFile[[:space:]]\{1,\}//p' "$shipped" | head -1 | tr -d '"' | tr -d "'")
+    if [ -n "$authpath" ] && [ ! -f "$authpath" ]; then
+        echo "  .htaccess deploy/htaccess.$target needs $authpath, which does not exist here"
+        echo "            keeping the installed file: installing it would fail every request"
+        return 0
+    fi
+
+    if [ -f "$installed" ] && cmp -s "$shipped" "$installed"; then
+        echo "  .htaccess public_html already matches deploy/htaccess.$target"
+        return 0
+    fi
+
+    if [ -f "$installed" ]; then
+        backup="$APP_DIR/var/backups/htaccess-$(date -u +%Y%m%dT%H%M%SZ).bak"
+        cp -f "$installed" "$backup"
+        chmod 640 "$backup"
+        echo "  .htaccess previous file kept at var/backups/$(basename "$backup")"
+    fi
+
+    cp -f "$shipped" "$installed"
+    chmod 644 "$installed"
+    echo "  .htaccess installed deploy/htaccess.$target"
+    return 0
+}
+
 rollback() {
     local id="$1"
     local target="$RELEASES/$id"
@@ -326,6 +459,20 @@ SUM=$(sha256sum "$ZIP" | cut -d' ' -f1)
 echo "  artifact $SUM  $(basename "$ZIP")"
 echo "  expected $EXPECTED"
 [ "$SUM" = "$EXPECTED" ] || fail "checksum mismatch: the artifact on this host is not the one the build published"
+
+# What this artifact is, not only what it weighs.
+#
+# A checksum proves the bytes arrived intact. It says nothing about which commit produced them, and on
+# 10 December the artifact that went live had been assembled by hand on the host from an older zip and
+# a file fetched from GitHub — a fact that existed only in a conversation. The build writes `RELEASE`
+# (commit, release id, environment, build time, dirty flag); this prints it before anything is
+# extracted, and says so plainly when it is missing rather than implying provenance it does not have.
+PROVENANCE=$(unzip -p "$ZIP" RELEASE 2>/dev/null || true)
+if [ -n "$PROVENANCE" ]; then
+    echo "  built  $(printf '%s' "$PROVENANCE" | tr '\n' ' ' | sed 's/  */ /g; s/ $//')"
+else
+    echo "  built  no RELEASE file — this artifact cannot be traced to a commit (TD-BLD-02)"
+fi
 
 echo "== 2/9 extract to releases/$ID"
 rm -rf "${RELEASES:?}/$ID"
@@ -421,8 +568,13 @@ cp -R "$RELEASES/$ID/public/." "$PUBLIC_HTML/"
 if [ -s "$HTKEEP" ]; then cp -f "$HTKEEP" "$PUBLIC_HTML/.htaccess"; fi
 rm -f "$HTKEEP"
 
-# The document root is owned by the environment, not by the release: staging carries basic auth
-# and noindex, production does not. Only index.php is overwritten, and only with the stub.
+# The preserved file above is the last resort, not the answer: the release ships the rules for this
+# target, and installing them here is what makes the redirect map part of a deploy instead of a step
+# somebody remembers. Ordered after the copy so the shipped file cannot be overwritten by public/'s.
+install_document_root_rules "$TARGET"
+
+# The entry point is the one document-root file the release always overwrites, and only with the stub:
+# it is what makes the symlink the switch. The rules are installed above, from deploy/htaccess.<target>.
 publish_entry_point
 
 PREVIOUS=$(readlink "$CURRENT" || true)
@@ -438,6 +590,10 @@ smoke / 200 || RC=1
 smoke /healthz 200 || RC=1
 smoke /login 200 || RC=1
 smoke /admin 403 || RC=1
+
+# Then the site the public actually visits. The four above answer for the application; these answer
+# for the URLs that were indexed before it existed, and they are the ones a build exclusion breaks.
+smoke_public || RC=1
 
 printf '%s deploy id=%s sha256=%s operator=%s result=%s\n' \
     "$(stamp)" "$ID" "$SUM" "${USER:-unknown}" "$([ $RC -eq 0 ] && echo ok || echo smoke-failed)" >> "$LOG"

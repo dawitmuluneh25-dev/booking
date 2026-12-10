@@ -1,7 +1,9 @@
 # Staging document root — staging-booking.hakimerad.com
 #
-# Environment-owned file: the release artifact does not overwrite it. What is actually
-# running was configured in place; this file is the record so a rebuild reproduces it.
+# This file ships inside the artifact (deploy/htaccess.staging) and deploy.sh stage 8 installs it into
+# public_html when it differs, keeping the previous copy in var/backups. It refuses to install when the
+# AuthUserFile it names is absent from the host, because on staging that file is what makes every
+# credential work and installing a rule that points at nothing fails every request (TD-BLD-03).
 #
 # Two differences from production, both deliberate:
 #   * HTTP basic auth, so staging is not a public copy of a clinical workflow

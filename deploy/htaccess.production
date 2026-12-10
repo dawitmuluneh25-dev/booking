@@ -1,7 +1,13 @@
 # Production document root — booking.hakimerad.com
 #
-# Environment-owned file: the release artifact does not overwrite it. deploy.sh preserves
-# whatever .htaccess is in public_html and republishes only the application files.
+# This file ships inside the artifact (deploy/htaccess.production) and deploy.sh stage 8 installs it
+# into public_html when it differs from what is there, keeping the previous file in var/backups.
+#
+# It used to be environment-owned in the strict sense — the artifact did not carry it and deploy.sh
+# preserved whatever was already installed — which meant the map arrived by hand once and never
+# again. On 10 December that produced a published release serving 404 on five indexed URLs while the
+# deploy reported OK (TD-BLD-03). Editing this file is now how the rules change; the copy in
+# public_html is derived state.
 #
 # Legacy paths are redirected here because the live site this replaces served them, and
 # referrers hold printed links and bookmarks. Keep the order: HTTPS, redirects, then the

@@ -222,10 +222,24 @@ bash deploy.sh 20261205-012446 release-20261205-012446.zip \
   2b52849800778c6ca7a4f2188a7f1d9922504d55592361fbcd0abef0546c7658
 ```
 
-This is the only path that moves `current`. It re-verifies, backs up, asks the gates, migrates (a no-op by
-now), publishes assets and the constant entry point, moves the symlink, and smokes `/`, `/healthz`, `/login`
-and `/admin` (403 expected). The static marketing page is replaced at step 8 — that replacement is
-intended (`credential-production-checklist.md` §0).
+This is the only path that moves `current`. It re-verifies (and prints the artifact's `RELEASE` stamp, so a
+release can be traced to a commit), backs up, asks the gates, migrates (a no-op by now), publishes assets,
+installs the document-root rules, publishes the constant entry point, moves the symlink, and smokes the
+application (`/`, `/healthz`, `/login`, `/admin` 403 expected) **and the ten published URLs**. The static
+marketing page is replaced at step 8 — that replacement is intended
+(`credential-production-checklist.md` §0).
+
+**The redirect map is no longer a manual step.** Stage 8 installs `deploy/htaccess.<target>` from the
+artifact into `public_html/.htaccess` whenever it differs from what is there, keeping the previous file as
+`var/backups/htaccess-<stamp>.bak`. It refuses to install a file whose `AuthUserFile` does not exist on the
+host, and `SKIP_HTACCESS=1` turns the whole step off. Before this existed the map was copied in by hand at
+cutover and nothing carried it afterwards: on 10 December the published release served 404 on five indexed
+URLs while the deploy printed `RELEASE … OK` (TD-BLD-03, TD-DEP-02). If an artifact predates this change it
+carries no `deploy/`, the deploy says so by name, and the manual copy is still the fallback:
+
+```bash
+cp deploy/htaccess.production public_html/.htaccess && chmod 644 public_html/.htaccess
+```
 
 Rollback, if smoke fails: `bash deploy.sh --rollback 20261204-…` naming the previous release. On a first
 deploy there is no previous release, so the fallback is the pre-cutover static page, kept in

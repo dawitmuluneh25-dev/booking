@@ -139,10 +139,11 @@ A rehearsal whose result is recorded only in a terminal scrollback has not been 
 bash deploy/tests/rehearsal-selftest.sh
 ```
 
-Builds a throwaway host in `mktemp -d`, stubs `php`, `composer` and `curl`, and runs cases 0–7: the
+Builds a throwaway host in `mktemp -d`, stubs `php`, `composer` and `curl`, and runs cases 0–10: the
 five rehearsal cases, a smoke failure, the two directory layouts that must both be found (a host copy
-beside `.env`, and the repository's `deploy/` depth) with their refusal when neither holds one, and
-the first-deploy bootstrap (§6.3). It asserts exit codes **and** state: `current` unchanged after
+beside `.env`, and the repository's `deploy/` depth) with their refusal when neither holds one, the
+first-deploy bootstrap (§6.3), the document-root rules (case 8), a published URL that 404s (case 9) and
+the artifact's provenance stamp (case 10). It asserts exit codes **and** state: `current` unchanged after
 each refusal, moved after a success, restored after a rollback, and the refusals that must happen
 before extraction.
 
@@ -316,6 +317,25 @@ Procedure for a new environment:
 release without moving `current`, leaves the document root byte-identical, writes a `bootstrap=` line
 to `deployments.log`, refuses a host that already serves, and — the property that matters — that the
 deploy immediately after it is still refused by an unmet gate.
+
+### 6.4 The three defects the first production release found
+
+The rehearsal above proves the script refuses where it says it refuses. It did not, and could not, prove
+that the artifact contained everything the host needs — and on 10 December, publishing to
+`booking.hakimerad.com` showed three ways it did not. They are recorded here because the harness cases that
+now cover them exist for these specific failures, not for completeness.
+
+| Defect | What happened | Now |
+|---|---|---|
+| **TD-BLD-02** — an artifact could not be traced to a commit | The deployed zip had been assembled by hand on the host from an older artifact plus one file fetched from GitHub. Nothing in the pipeline said so; the fact lived in a conversation | `deploy.ps1` writes a `RELEASE` file (release id, environment, commit, dirty count, build time) into the artifact and refuses a dirty working tree without `-AllowDirty`. `deploy.sh` stage 1 prints it before extracting, and says *"cannot be traced to a commit"* when it is absent. Case 10 |
+| **TD-BLD-03** — the redirect map could never ship | `deploy/` was excluded from the artifact and stage 8 preserved whatever `.htaccess` the host had, so the production map was a manual copy. Five indexed URLs returned 404 after a deploy that printed `RELEASE … OK` | `deploy/` ships three files (`htaccess.production`, `htaccess.staging`, `entrypoint.php`); stage 8 installs the one for the target when it differs, keeps the previous file in `var/backups/`, refuses one whose `AuthUserFile` is absent, and honours `SKIP_HTACCESS=1`. Case 8 |
+| **TD-DEP-02** — the smoke checked the wrong URLs | Stage 9 probed `/`, `/healthz`, `/login`, `/admin` — the four paths its author chose — and none of the ten the public was given | Stage 9 probes the published set: three served pages (200) and the seven legacy paths (301). A 404 on any of them fails the release. Case 9 |
+
+One rule follows from TD-BLD-02 and is worth stating separately, because it is the trap rather than the
+defect: **`releases/<id>/` is derived state.** Stage 2 re-extracts the artifact over it on every deploy, so a
+file edited there survives until the next run and then silently reverts. Operational records belong in the
+repository and reach the host inside the artifact — which is why the credential register is committed rather
+than typed into the release directory.
 
 ## 7. What the rehearsal does not cover
 
