@@ -65,6 +65,9 @@ return [
             'office' => 'Engineering Lead',
             'custodian' => 'Dawit Muluneh',
             'interval_days' => 90,
+            // Issued when the production environment was created, not rotated: no earlier value
+            // existed to replace.
+            'issued_on' => '2026-12-08',
             'rotated_on' => null,
         ],
         [
@@ -92,6 +95,9 @@ return [
             // Null rather than 90: D-10 governs this key by the archive rule, not by the calendar.
             // Rotating it on a schedule would strand every archive encrypted under the old key.
             'interval_days' => null,
+            // Generated on this production host on 10 December 2026; the same 32 bytes are held
+            // off-host, and `BACKUP_RECOVERY_KEY_FILE` names the second on-host copy the gate reads.
+            'issued_on' => '2026-12-10',
             'rotated_on' => null,
         ],
         [
@@ -135,6 +141,15 @@ return [
             'office' => 'Engineering Lead',
             'custodian' => 'Dawit Muluneh',
             'interval_days' => 90,
+            // No value is in service: NOTIFY_DRIVER is `log`, so nothing calls this token. Deferred on
+            // the same decision that deferred the Brevo key, and the deferral ends by itself the day the
+            // driver is switched to http, because that is the day the token becomes required.
+            'deferred' => [
+                'decision' => 'HR-ENG-DEC-R1-003 D-09',
+                'reason' => 'no value is in service: NOTIFY_DRIVER is log',
+                'review_by' => '2027-03-04',
+                'ends_when' => ['NOTIFY_DRIVER' => 'http'],
+            ],
             'rotated_on' => null,
         ],
         [
@@ -156,7 +171,9 @@ return [
             // asked for it on 26 November 2026; `rotated_on` stays null until Bewnet has actually changed
             // it in the panel, because a request recorded as a rotation is the same lie as no record at
             // all — only better hidden.
-            'rotated_on' => null,
+            // Rotated by the custodian in the panel on 10 December 2026, before the release published.
+            // The FTPS password is the same secret, so the artifact was already on the host by then.
+            'rotated_on' => '2026-12-10',
             'rotation_requested_on' => '2026-11-26',
         ],
         [
@@ -186,6 +203,8 @@ return [
             'office' => 'Product Owner',
             'custodian' => 'Dawit Muluneh',
             'interval_days' => 90,
+            // Created with the production schema on 8 December 2026, at the bootstrap.
+            'issued_on' => '2026-12-08',
             'rotated_on' => null,
         ],
     ],
