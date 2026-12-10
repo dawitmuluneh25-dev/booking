@@ -38,8 +38,12 @@
 #     file it replaces in var/backups. It used to preserve whatever .htaccess the host already had,
 #     which made the production redirect map a manual step — and manual steps are not repeated
 #     (TD-BLD-03).
-#   * stage 9 smokes the ten published URLs, not only the four this script's author chose. Five of the
-#     seven legacy paths were 404 at the moment `RELEASE … OK` was printed (TD-DEP-02).
+#   * stage 9 smokes the twelve published URLs, not only the four this script's author chose. Five of
+#     the seven legacy paths were 404 at the moment `RELEASE … OK` was printed (TD-DEP-02).
+#
+# A third change followed the same day: stage 9 used to accept a `301` and stop, so two legacy paths
+# redirected correctly into a 404 and the deploy stayed green. It now follows each hop and asserts the
+# destination (TD-DEP-03).
 #
 # Stage 1 also prints the artifact's `RELEASE` stamp, so a release can be traced to a commit. An
 # artifact without one still deploys, and says that it cannot be traced (TD-BLD-02).
@@ -133,18 +137,37 @@ smoke() {
     return 0
 }
 
-# Every published URL, not the ones this script happened to think of. Returns non-zero if any row
-# answered something it does not accept; a 404 that an intake row tolerates is reported, not swallowed.
+# One HTTP status, with the staging credential when one is set.
+status_of() {
+    if [ -n "${STAGING_AUTH_USER:-}" ]; then
+        curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
+            -u "${STAGING_AUTH_USER}:${STAGING_AUTH_PASS:-}" "$URL$1"
+    else
+        curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL$1"
+    fi
+}
+
+# Every published URL, and where each one has to end up.
+#
+# A row is "path accepted[,accepted] follow follow-accepted[,follow-accepted]", where `follow` is `-`
+# when the URL is not a redirect. The first version of this stopped at the 301, and on 10 December that
+# was not enough: two legacy paths redirected correctly to `/services/fnac` and
+# `/services/abscess_drainage`, both of which were 404, and the deploy reported OK. A redirect that
+# points at nothing is worse than a missing redirect, because it is cached — so the check follows the
+# hop and asserts the destination, not the intent (TD-DEP-03).
+#
+# `/referrers` follows to `/my-referrals`, which answers 403 to an anonymous caller and 200 to a
+# signed-in one. Both are correct; 404 is not. `/how-it-works` and `/contact` leave the host, so they
+# carry no follow target — the redirect is the whole assertion.
+#
+# `/sitemap.xml` and `/robots.txt` are in the list because they were 404 for four days while nothing
+# noticed (TD-SEO-01). They are cheap and they are public.
 smoke_public() {
-    local path codes code accepted failed=0
-    while read -r path codes; do
+    local path codes follow fcodes code fcode accepted faccepted failed=0
+    while read -r path codes follow fcodes; do
         [ -n "${path:-}" ] || continue
-        if [ -n "${STAGING_AUTH_USER:-}" ]; then
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
-                -u "${STAGING_AUTH_USER}:${STAGING_AUTH_PASS:-}" "$URL$path")
-        else
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL$path")
-        fi
+
+        code=$(status_of "$path")
 
         accepted=no
         case ",$codes," in *",$code,"*) accepted=yes ;; esac
@@ -157,11 +180,54 @@ smoke_public() {
         else
             echo "  smoke $path expected $codes, got $code"
             failed=1
+            continue
+        fi
+
+        if [ -n "${follow:-}" ] && [ "$follow" != "-" ]; then
+            fcode=$(status_of "$follow")
+            faccepted=no
+            case ",${fcodes:-200}," in *",$fcode,"*) faccepted=yes ;; esac
+
+            if [ "$faccepted" = yes ]; then
+                echo "  smoke $path -> $follow $fcode"
+            else
+                echo "  smoke $path -> $follow expected ${fcodes:-200}, got $fcode"
+                echo "        the redirect is correct and its destination is not: a cached 301 into a 404"
+                failed=1
+            fi
         fi
     done <<EOF
 $PUBLIC_URLS
 EOF
     return $failed
+}
+
+# Whether the release lets the platform name itself and its exact patch level.
+#
+# Reported, not enforced, and the distinction is deliberate. `Header always unset X-Powered-By` in the
+# rules stage 8 installs is one of two fixes; the other is `expose_php = Off` in the panel's PHP
+# options, which no artifact can set. A deploy that failed on a host setting it cannot change would be
+# red for a reason the operator can only fix elsewhere, and the honest thing is to name it and let the
+# deploy succeed. A deploy that said nothing is how the disclosure survived every release so far
+# (TD-SEC-02).
+header_disclosure() {
+    local path probe leaked=0
+    for path in / /login /healthz; do
+        probe=$(curl -sI --max-time 20 "$URL$path" 2>/dev/null | tr -d '\r')
+        if printf '%s' "$probe" | grep -qi '^x-powered-by:'; then
+            echo "  header $path still sends X-Powered-By"
+            leaked=1
+        fi
+    done
+
+    if [ "$leaked" -eq 1 ]; then
+        echo "        set expose_php = Off in the panel's PHP options for this domain: the rules unset"
+        echo "        the header, so the SAPI is emitting it after them (TD-SEC-02). Not a deploy failure."
+    else
+        echo "  header X-Powered-By absent on /, /login and /healthz"
+    fi
+
+    return 0
 }
 
 # The URLs the public was given, and what each must answer.
@@ -173,22 +239,33 @@ EOF
 # that tests what its author thought of is a harness that cannot catch an omission, which is the only
 # kind of failure that matters here.
 #
-# So the set below is the published URL list, not a sample of it. A row is "path accepted[,accepted]".
+# So the set below is the published URL list, not a sample of it. A row is
+# "path accepted[,accepted] follow follow-accepted[,follow-accepted]", described above.
+#
 # `/privacy` and `/booking-policy` accept 404 because gate 1 decides whether content is published and
 # a staging host may legitimately deploy before it is; the 404 is reported with the reason rather than
 # hidden, because the alternative — failing a deploy over unpublished content — teaches operators to
 # ignore a red smoke.
+#
+# **Redirect destinations do not get that allowance, and the asymmetry is deliberate.** A policy page
+# nobody has been given a link to is a gap; a printed and indexed URL that redirects into a 404 is a
+# defect, and it is the one that produced this check. `/services/fnac` and `/services/abscess_drainage`
+# must answer 200 or the deploy is red — which means the three approved service pages have to be
+# published before this deploy can pass stage 9. That is the point: the check now fails on the fault it
+# was written for, and the remedy is `content:publish`, not a weaker expectation.
 PUBLIC_URLS='
-/ 200
-/privacy 200,404
-/booking-policy 200,404
-/request 301
-/referrers 301
-/procedures 301
-/procedures/biopsy-fnac 301
-/procedures/abscess-drainage 301
-/how-it-works 301
-/contact 301
+/ 200 - -
+/privacy 200,404 - -
+/booking-policy 200,404 - -
+/sitemap.xml 200 - -
+/robots.txt 200 - -
+/request 301 /request-account 200
+/referrers 301 /my-referrals 200,403
+/procedures 301 /services 200
+/procedures/biopsy-fnac 301 /services/fnac 200
+/procedures/abscess-drainage 301 /services/abscess_drainage 200
+/how-it-works 301 - -
+/contact 301 - -
 '
 
 # The console of whatever is serving right now. Before this scheme existed the code sat directly
@@ -210,6 +287,44 @@ live_console() {
 # the first release on this host?" — a fresh environment has no console to run and nothing to protect.
 has_live_console() {
     [ -f "$CURRENT/bin/console" ] || [ -f "$APP_DIR/bin/console" ]
+}
+
+# One key from the shared environment, quoted or not. Used only by the diagnostic below, which needs
+# the database's address rather than the application's opinion of it.
+env_value() {
+    sed -n "s/^$1=//p" "$APP_DIR/.env" | head -1 | tr -d '"' | tr -d "'" | tr -d ' '
+}
+
+# How many tables this environment's database already has, or nothing when that cannot be established.
+#
+# Stage 5 used to decide whether a backup was needed by looking for a `bin/console` on disk
+# (`has_live_console`). That is a filesystem question asked about a database, and it answers wrongly in
+# exactly the case it exists for: a host whose release directory was wiped, or whose `current` symlink
+# was removed, while the database behind it is full of patients' referrals. `--bootstrap` would then
+# skip the backup and the run creates a schema over data it never copied.
+#
+# So the question is put to the database. A schema with no tables has nothing to protect; a schema with
+# any tables must be copied before anything touches it, whatever the document root looks like.
+#
+# When no `mysql` client exists the caller falls back to the old test, and says that it did: a weaker
+# answer stated out loud is worth more than a silent one, and the harness runs against stubs that have
+# no database at all.
+database_table_count() {
+    command -v mysql >/dev/null 2>&1 || return 1
+
+    local host port name user password
+    host=$(env_value DB_HOST); port=$(env_value DB_PORT)
+    name=$(env_value DB_NAME); user=$(env_value DB_USER); password=$(env_value DB_PASSWORD)
+
+    [ -n "$host" ] && [ -n "$name" ] && [ -n "$user" ] || return 1
+
+    # The password is passed in MYSQL_PWD rather than on the command line, where every process on the
+    # host can read it from `ps`. This runs as the deploying user on a shared panel host.
+    MYSQL_PWD="$password" mysql \
+        --batch --skip-column-names \
+        --host="$host" --port="${port:-3306}" --user="$user" \
+        --execute="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$name'" \
+        2>/dev/null | head -1 | tr -dc '0-9'
 }
 
 # A console that reaches this environment's database, for the backup at stage 5. Normally the live
@@ -490,12 +605,25 @@ echo "== 4/9 link the shared environment"
 link_environment "$RELEASES/$ID"
 
 echo "== 5/9 back up the database (encrypted)"
-if [ "$BOOTSTRAP" -eq 1 ] && ! has_live_console; then
-    # Nothing serves, so there is no database behind a schema to protect, and asking for a backup of
-    # a database that the next stage is about to create would stop the one run that can create it.
-    echo "  nothing serves from $APP_DIR yet: there is no schema to protect before the first one exists"
+# The question is "does this database hold a schema?", asked of the database where possible (TD-DEP-01).
+# Nothing serving is not evidence of nothing to lose.
+TABLES=$(database_table_count || true)
+if [ -z "${TABLES:-}" ]; then
+    echo "  the table count could not be read (no mysql client, or the credentials were refused):"
+    echo "  falling back to whether a console exists, which is the weaker question this stage used to ask"
+    if has_live_console; then TABLES=unknown-serving; else TABLES=unknown-nothing-serving; fi
+fi
+
+if [ "$TABLES" = "0" ] || { [ "$TABLES" = "unknown-nothing-serving" ] && [ "$BOOTSTRAP" -eq 1 ]; }; then
+    # No tables anywhere: there is no data behind a schema to protect, and asking for a backup of a
+    # database the next stage is about to create would stop the one run that can create it.
+    echo "  the database holds 0 tables: there is no schema to protect before the first one exists"
     echo "  take an encrypted backup as the first act after this run, before the first publish"
 else
+    case "$TABLES" in
+        ''|unknown-*) ;;
+        *) echo "  the database already holds $TABLES table(s): a backup is taken whatever serves" ;;
+    esac
     # Resolved into a variable first. In the command position this read "$(live_console)", so the refusal
     # ran in a subshell and vanished: the deploy carried on with an empty path, and the interpreter was
     # invoked with no command at all. On this host that printed a backup line for a backup that never
@@ -594,6 +722,10 @@ smoke /admin 403 || RC=1
 # Then the site the public actually visits. The four above answer for the application; these answer
 # for the URLs that were indexed before it existed, and they are the ones a build exclusion breaks.
 smoke_public || RC=1
+
+# And what the responses say about the platform. Reported rather than asserted: half the remedy is a
+# panel setting this script cannot reach, so a red deploy would be the wrong signal (TD-SEC-02).
+header_disclosure
 
 printf '%s deploy id=%s sha256=%s operator=%s result=%s\n' \
     "$(stamp)" "$ID" "$SUM" "${USER:-unknown}" "$([ $RC -eq 0 ] && echo ok || echo smoke-failed)" >> "$LOG"

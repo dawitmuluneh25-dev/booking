@@ -537,6 +537,36 @@ archive "$H/.artifact" "$H/artifact-nostamp.zip"
 OUT=$(run_deploy "$H" 20260202-000041 "$H/artifact-nostamp.zip" "$(sha_of "$H/artifact-nostamp.zip")")
 expect_contains "$OUT" "cannot be traced to a commit" "case 10 refuses to imply provenance it does not have"
 
+# ---------------------------------------------------------------- case 11
+
+echo "case 11 — a redirect whose destination is broken fails the deploy, naming the destination"
+
+# TD-DEP-03, and the reason case 9 was not enough. On 10 December `/procedures/biopsy-fnac` and
+# `/procedures/abscess-drainage` emitted a correct 301 to `/services/fnac` and
+# `/services/abscess_drainage`, both of which were 404, and stage 9 reported OK because it asserted the
+# redirect rather than where it led. A 301 into a 404 is the worst of the two failures — a missing
+# redirect can be fixed, a cached one is served from the visitor's browser.
+H="$WORK/host11"
+new_host "$H"
+APP_DIR="$H" bash "$DEPLOY_DIR/adopt-current-layout.sh" >/dev/null 2>&1
+
+OUT=$(STUB_SMOKE_404=/services/fnac run_deploy "$H" 20260202-000050 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
+expect_contains "$OUT" "smoke /procedures/biopsy-fnac -> /services/fnac expected 200, got 404" \
+    "case 11 names the destination, not the redirect"
+expect_contains "$OUT" "cached 301 into a 404" "case 11 says why that is worse than a missing redirect"
+expect_contains "$OUT" "SMOKE FAILED" "case 11 reports the release as unhealthy"
+
+# The same artifact passes when both destinations answer, so the case is about the site rather than
+# about a stub that cannot succeed.
+H="$WORK/host11-ok"
+new_host "$H"
+APP_DIR="$H" bash "$DEPLOY_DIR/adopt-current-layout.sh" >/dev/null 2>&1
+OUT=$(run_deploy "$H" 20260202-000051 "$H/artifact.zip" "$(sha_of "$H/artifact.zip")")
+expect_contains "$OUT" "smoke /procedures/biopsy-fnac -> /services/fnac 200" \
+    "case 11 follows the hop when the destination is served"
+expect_contains "$OUT" "smoke /sitemap.xml 200" "case 11 probes the sitemap the prototype had"
+expect_contains "$OUT" "RELEASE 20260202-000051 OK" "case 11 publishes when every destination answers"
+
 # ---------------------------------------------------------------- summary
 
 echo
