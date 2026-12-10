@@ -13,7 +13,7 @@
         $env:DEPLOY_FTP_PASS
 
 .EXAMPLE
-    $env:DEPLOY_FTP_USER='hakimevx'; $env:DEPLOY_FTP_PASS='…'
+    $env:DEPLOY_FTP_USER='hakimevx'; $env:DEPLOY_FTP_PASS='...'
     ./deploy.ps1 -Environment staging
 #>
 [CmdletBinding()]
@@ -29,7 +29,16 @@ param(
     # file would name a commit that does not describe what is inside it. That is worse than no stamp,
     # because it looks like provenance. Deliberate builds from a dirty tree pass this switch and are
     # stamped `dirty=1`, which deploy.sh prints at stage 1 for whoever reads the log later.
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+
+    # Build and verify the artifact, then stop before uploading it.
+    #
+    # Without this the build and the upload were one command, so the artifact could not be inspected
+    # before it was published - PF-2 (`unzip -l`) had to be run against something a credential had
+    # already put on the host, and a reviewer without the FTPS password could not produce a build at
+    # all. The credential is an upload credential; needing it to compile a zip was an accident of the
+    # script's shape. PF-1 and PF-2 are now reachable without it.
+    [switch]$BuildOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,8 +50,8 @@ $targets = @{
 }
 $target = $targets[$Environment]
 
-if (-not $env:DEPLOY_FTP_USER -or -not $env:DEPLOY_FTP_PASS) {
-    throw 'Set DEPLOY_FTP_USER and DEPLOY_FTP_PASS in the environment first.'
+if (-not $BuildOnly -and (-not $env:DEPLOY_FTP_USER -or -not $env:DEPLOY_FTP_PASS)) {
+    throw 'Set DEPLOY_FTP_USER and DEPLOY_FTP_PASS in the environment first, or pass -BuildOnly to build without uploading.'
 }
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -66,7 +75,7 @@ foreach ($file in @('composer.json', 'composer.lock')) {
 # wrong in one direction that matters: `deploy.sh` installs `.htaccess` from the artifact (stage 8), so
 # an artifact without `deploy/` cannot install the redirect map and falls back to preserving whatever
 # the host already has. On 10 December that served 404 on five indexed URLs while the deploy printed
-# OK (TD-BLD-03). Only the document-root files are shipped — the two rule sets stage 8 installs, plus
+# OK (TD-BLD-03). Only the document-root files are shipped - the two rule sets stage 8 installs, plus
 # entrypoint.php so the artifact describes its own document root rather than relying on a sibling file.
 # The harness, the scripts and the runner stay out of the release.
 $deployStage = Join-Path $stage 'deploy'
@@ -163,6 +172,17 @@ $size = [math]::Round((Get-Item $zip).Length / 1MB, 2)
 Write-Host "  $zip ($size MB)"
 Write-Host "  sha256 $sha"
 
+if ($BuildOnly) {
+    Write-Host "== 4/5 upload - skipped (-BuildOnly)"
+    Write-Host "  the artifact is built and verified but not published; nothing on any host changed"
+    Write-Host ''
+    Write-Host 'To publish this exact artifact, with the credential set:'
+    Write-Host "  ./deploy/deploy.ps1 -Environment $Environment -Id $Id"
+    Write-Host 'It will rebuild and re-upload, so re-check the sha256 above against what the upload prints.'
+    Remove-Item $stage -Recurse -Force
+    exit 0
+}
+
 Write-Host "== 4/5 upload over FTPS"
 $cred = "$($env:DEPLOY_FTP_USER):$($env:DEPLOY_FTP_PASS)"
 $remote = "ftp://$HostName$($target.Path)/"
@@ -179,7 +199,7 @@ Write-Host 'Run this in the control panel Terminal (Terminal, then paste):'
 Write-Host ''
 # The checksum is printed inside the command, not only on the line below it: deploy.sh takes three
 # arguments and refuses without the third, so the command it used to print failed with a usage error
-# — and the operator's next move was to retype it from the record, which is where a checksum gets
+# - and the operator's next move was to retype it from the record, which is where a checksum gets
 # dropped or truncated.
 Write-Host "  cd $($target.Path) && bash deploy.sh $Id release-$Id.zip $sha"
 Write-Host ''
