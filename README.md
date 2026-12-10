@@ -9,7 +9,9 @@ routing, templating, escaping, CSRF, validation, UTC persistence, slot
 exclusivity and the PWA shell — so that features can be added without
 re-litigating the foundation.
 
-Verified on PHP 8.3.36 and MySQL 8.4.9 Community (InnoDB, `utf8mb4_0900_ai_ci`).
+Verified on PHP 8.3.36, on MySQL 8.4.9 Community and on MariaDB 10.11 (InnoDB, `utf8mb4` with the
+server's default collation). Production runs MariaDB, so scripts here must not name a MySQL-8-only
+collation — see step 5.
 
 ---
 
@@ -150,7 +152,11 @@ Edit `.env`:
 ### Step 5 — Create the database and a least-privilege user
 
 ```sql
-CREATE DATABASE booking_app CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+-- No COLLATE, deliberately. `utf8mb4_0900_ai_ci` is MySQL 8 only; MariaDB does not implement it and
+-- the statement fails with error 1273. Production runs MariaDB 10.11, so the server default is the one
+-- choice that is correct on both engines. Naming the MySQL collation here is what made the MariaDB
+-- parity job red from `23b24dd` to `4cc0dcc` (see tests/Feature/Fixtures/restore-splitter.sql, TD-CICD-01).
+CREATE DATABASE booking_app CHARACTER SET utf8mb4;
 
 CREATE USER 'booking_app'@'localhost' IDENTIFIED BY 'replace-with-a-long-password';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES
