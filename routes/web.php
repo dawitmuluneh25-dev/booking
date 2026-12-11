@@ -27,6 +27,7 @@ use App\Controllers\BookingController;
 use App\Controllers\AdminContentController;
 use App\Controllers\PolicyController;
 use App\Controllers\ServiceController;
+use App\Controllers\SitemapController;
 use App\Controllers\DocumentController;
 use App\Controllers\HealthController;
 use App\Controllers\ScheduleController;
@@ -193,6 +194,20 @@ return static function (Application $app): void {
         '/services/{slug}',
         static fn (Request $request, array $params) => $services()->show($request, $params),
         RouteAccess::public('public service page'),
+    );
+
+    // The sitemap is generated from the same `servable()` set the index reads, so it cannot advertise
+    // a page the site answers 404 for. It was 404 itself until 10 December — the prototype had one and
+    // this release did not, which left the host with no public URL set at all (TD-SEO-01).
+    $sitemap = static fn (): SitemapController => new SitemapController(
+        $app->content(),
+        $app->config()->baseUrl(),
+    );
+
+    $router->get(
+        '/sitemap.xml',
+        static fn (Request $request) => $sitemap()->index($request),
+        RouteAccess::public('public sitemap'),
     );
 
     $policy = static fn (): PolicyController => new PolicyController($app->view(), $app->auth(), $app->content());

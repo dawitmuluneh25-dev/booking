@@ -54,6 +54,11 @@ final class RouteAccessManifestTest extends TestCase
         // identically whether or not an address is already registered.
         'GET /request-account',
         'POST /request-account',
+        // A sitemap behind a login is not a sitemap. It answers a crawler that has no session and
+        // carries only URLs the site already serves to everyone, so it discloses nothing the public
+        // pages do not. TD-SEO-01: the old host had one, this release did not, and for four days the
+        // only crawl signal was its absence.
+        'GET /sitemap.xml',
     ];
 
     public function testEveryRouteDeclaresItsAccess(): void
@@ -74,7 +79,10 @@ final class RouteAccessManifestTest extends TestCase
         // who holds each responsibility, and the POST that names them. Both are gated
         // by `clinic.configure` and neither joins the public set: a roster of who to
         // telephone is operational information, not something a visitor is shown.
-        self::assertSame(105, count($manifest));
+        //
+        // 106: `GET /sitemap.xml` (TD-SEO-01). Public, and the one route here whose whole
+        // purpose is to be read by something that never signs in.
+        self::assertSame(106, count($manifest));
 
         foreach ($manifest as $route) {
             self::assertInstanceOf(RouteAccess::class, $route['access']);
