@@ -36,6 +36,8 @@ final class ReferralQueuePerformanceTest extends TestCase
 
     private ?PDO $pdo = null;
 
+    private ?int $userId = null;
+
     protected function setUp(): void
     {
         $root = dirname(__DIR__, 2);
@@ -102,8 +104,14 @@ final class ReferralQueuePerformanceTest extends TestCase
 
     public function testTheQueueQueryUsesTheStatusIndex(): void
     {
+        // `FORMAT=TRADITIONAL`, for the same reason the backlog test above asks for it: MySQL
+        // 8.0.32 and later can default `explain_format` to TREE, which answers with one column and
+        // no `possible_keys`, so this assertion reported "the queue no longer has an index" on a
+        // server where the index was present and used. Found by running the suite against MySQL 9.6
+        // on 11 December; CI's MySQL 8 and MariaDB 10.11 default to the traditional table, which is
+        // why it had never shown before.
         $statement = $this->pdo()->query(
-            "EXPLAIN SELECT id FROM referrals
+            "EXPLAIN FORMAT=TRADITIONAL SELECT id FROM referrals
              WHERE status IN ('submitted', 'received', 'administrative_review', 'awaiting_information')
              ORDER BY created_at ASC, id ASC
              LIMIT 100"
@@ -123,10 +131,88 @@ final class ReferralQueuePerformanceTest extends TestCase
         );
     }
 
+    /**
+     * The other list that reads the whole table when nobody is looking.
+     *
+     * `approvedForScheduling()` filters on `status` and orders by `updated_at, id`. `ix_referrals_status_created`
+     * serves only the first half, so MySQL filtered with it and then sorted the result — measured on the
+     * production database and recorded as TD-PRF-02. Migration 0055 adds `(status, updated_at)`.
+     *
+     * The assertion is the plan, not a stopwatch: this list is read when the clinic is busiest, and a sort
+     * that is invisible at 0 rows becomes the thing an operator waits on at 5,000.
+     */
+    public function testTheSchedulingBacklogIsServedWithoutASort(): void
+    {
+        $this->seedSchedulingBacklog();
+
+        // `FORMAT=TRADITIONAL` explicitly: MySQL 8.0.32 and later can default `explain_format` to
+        // TREE, whose single `EXPLAIN` column carries no `key` or `Extra`, and MariaDB accepts the
+        // same keyword. Without it this assertion would pass in CI and fail on a host whose
+        // `explain_format` differs — a test that measures the server's settings, not the query.
+        $statement = $this->pdo()->query(
+            "EXPLAIN FORMAT=TRADITIONAL SELECT id FROM referrals
+             WHERE status = 'approved_for_scheduling'
+             ORDER BY updated_at, id
+             LIMIT 50"
+        );
+
+        $plan = $statement === false ? [] : $statement->fetch(PDO::FETCH_ASSOC);
+
+        self::assertIsArray($plan);
+
+        $key = $plan['key'] ?? null;
+        $extra = $plan['Extra'] ?? '';
+
+        self::assertIsString($extra);
+        self::assertSame(
+            'ix_referrals_status_updated',
+            $key,
+            'The backlog is not reading through the index that serves its order. The plan chose '
+            . (is_string($key) ? $key : '(none)') . ' and reported: ' . $extra,
+        );
+        self::assertStringNotContainsString(
+            'Using filesort',
+            $extra,
+            'The scheduling backlog is sorting again: (status, updated_at) must serve filter and order '
+            . '(migration 0055, TD-PRF-02).',
+        );
+    }
+
+    /**
+     * Fifty rows in the status the backlog reads, beside the five hundred the queue holds.
+     *
+     * A plan taken against a status with no rows describes the optimizer's guess rather than the query's
+     * shape, so the list has to exist for the assertion to mean anything.
+     */
+    private function seedSchedulingBacklog(int $rows = 50): void
+    {
+        $insert = $this->pdo()->prepare(
+            "INSERT INTO referrals
+                (reference, status, version, patient_name, patient_phone, procedure_code,
+                 requested_urgency, submitted_by_user_id, submitted_on_behalf_of, created_at, updated_at)
+             VALUES
+                (:reference, 'approved_for_scheduling', 1, 'Backlog Probe', '+251911000001',
+                 'image_guided_fnac', 'routine', :user, 'referrer', :created_at, :updated_at)"
+        );
+
+        for ($index = 0; $index < $rows; $index++) {
+            $stamp = gmdate('Y-m-d H:i:s', time() - $index * 60);
+
+            $insert->execute([
+                'reference' => sprintf('RF-BACKLOG-%04d', $index),
+                'user' => $this->userId(),
+                'created_at' => $stamp,
+                'updated_at' => $stamp,
+            ]);
+        }
+    }
+
     private function seed(): void
     {
         $users = new PdoUserRepository($this->pdo());
         $userId = $users->create('queue-probe@example.test', 'Queue Probe', Role::Staff, str_repeat('0', 60));
+
+        $this->userId = $userId;
 
         $insert = $this->pdo()->prepare(
             "INSERT INTO referrals
@@ -156,5 +242,14 @@ final class ReferralQueuePerformanceTest extends TestCase
         }
 
         return $this->pdo;
+    }
+
+    private function userId(): int
+    {
+        if ($this->userId === null) {
+            throw new RuntimeException('No user was seeded.');
+        }
+
+        return $this->userId;
     }
 }
