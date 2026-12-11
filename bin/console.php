@@ -35,7 +35,6 @@ use App\Console\ShowBookingCommand;
 use App\Console\BackupKeyCheckCommand;
 use App\Console\Command;
 use App\Console\CreateUserCommand;
-use App\Console\SeedEscalationRegisterCommand;
 use App\Console\NotificationDispatchCheckCommand;
 use App\Console\NotificationPreflightCommand;
 use App\Console\NotificationQueueHealthCommand;
@@ -53,7 +52,6 @@ use App\Database\DemoSeedGuard;
 use App\Database\DemoSeeder;
 use App\Database\Migrator;
 use App\Domain\ContentSource;
-use App\Domain\SeedEscalationRegister;
 use App\Domain\ValidationException;
 use App\Domain\RetentionPolicy;
 use App\Domain\RetentionService;
@@ -205,9 +203,6 @@ $extracted = [
     ),
     'notify:dispatch-check' => static fn (Application $app): Command => new NotificationDispatchCheckCommand(
         $app->dispatchRuns(),
-    ),
-    'escalation:seed-register' => static fn (Application $app): Command => new SeedEscalationRegisterCommand(
-        new SeedEscalationRegister($app->escalationRoutes()),
     ),
 
     // The four commands R-18 adds. Each one is the console twin of an administration screen, because four
@@ -399,10 +394,9 @@ function helpText(): string
         '                                      Print the seven §3.2 release gates and their evidence.',
         '                                      No target means production, which is the strict answer;',
         '                                      staging differs only against a signed acceptance record.',
-        '  php bin/console escalation:seed-register',
-        '                                      Create the five D-06 route categories, empty and inactive',
         '  php bin/console escalation:record <kind> --label=<x> --contact-name=<x> --contact-phone=<x>',
-        '                                      Fill in one route. Counts toward nothing until verified',
+        '                                      Create one D-06 route, with its contact.',
+        '                                      Counts toward nothing until verified',
         '  php bin/console escalation:verify <kind> [--id=<n>] --note="…" --actor=<email> --yes',
         '                                      Record that a named person confirmed the route is answered',
         '  php bin/console appointments:assign <role> --holder=<name> --deputy=<name>',

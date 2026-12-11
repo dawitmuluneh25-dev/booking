@@ -6,20 +6,22 @@ namespace Tests\Unit;
 
 use App\Console\BackupKeyCheckCommand;
 use App\Console\Command;
-use App\Console\SeedEscalationRegisterCommand;
-use App\Domain\SeedEscalationRegister;
 use App\Support\KeyCustody;
 use PHPUnit\Framework\TestCase;
-use Tests\Support\InMemoryEscalationRouteRepository;
 
 /**
- * `escalation:seed-register` and `backup:key-check`.
+ * `backup:key-check`.
  *
- * Both report rather than act, and both exist to be run twice: the register must not duplicate its
- * five categories, and the custody report must fail on a missing key rather than reassure. The
- * assertions are therefore about the second run and the unhappy state, not the first run's output.
+ * This file used to be SeedAndKeyCommandsTest and shared a home with `escalation:seed-register`. That
+ * seeder was removed on 11 December by owner decision — its docblock said `escalation:record` filled in
+ * rows it created, and `escalation:record` inserts, so the two described different behaviours and
+ * re-seeding made the escalation gate unclosable. What remains is the custody report.
+ *
+ * It reports rather than acts, and it exists to fail on a missing key rather than reassure, so the
+ * assertions are about the unhappy states: no key, a key only in the environment, and a key file sitting
+ * inside the document root where the web server would serve it.
  */
-final class SeedAndKeyCommandsTest extends TestCase
+final class BackupKeyCheckCommandTest extends TestCase
 {
     private string $root;
 
@@ -56,40 +58,6 @@ final class SeedAndKeyCommandsTest extends TestCase
                 rmdir($dir);
             }
         }
-    }
-
-    public function testTheRegisterIsFilledOnceAndLeftAloneAfterwards(): void
-    {
-        $routes = new InMemoryEscalationRouteRepository();
-        $command = new SeedEscalationRegisterCommand(new SeedEscalationRegister($routes));
-
-        [$firstCode, $first] = $this->invoke($command);
-
-        self::assertSame(0, $firstCode);
-        self::assertStringContainsString('5 created, 0 already present', $first);
-        self::assertCount(5, $routes->all());
-
-        [$secondCode, $second] = $this->invoke($command);
-
-        self::assertSame(0, $secondCode);
-        self::assertStringContainsString(
-            '0 created, 5 already present',
-            $second,
-            'The second run must report what it found, which is the whole point of the command.',
-        );
-        self::assertCount(5, $routes->all(), 'Running it twice must not duplicate the register.');
-    }
-
-    public function testTheRegisterIsSeededInactiveWithNoContact(): void
-    {
-        $routes = new InMemoryEscalationRouteRepository();
-        $this->invoke(new SeedEscalationRegisterCommand(new SeedEscalationRegister($routes)));
-
-        self::assertSame(
-            [],
-            $routes->active(),
-            'Seeding categories must not switch urgent escalation on.',
-        );
     }
 
     public function testAMissingBackupKeyFailsTheCheck(): void

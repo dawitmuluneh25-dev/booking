@@ -197,7 +197,9 @@ rehearsal can proceed would demonstrate that fabrication works, which is not the
 
 What was done instead, all of it real: the restore drill was run and recorded (`54 tables, 100 rows`,
 `backup verified`, scratch database dropped), which closed the backup gate honestly; `escalation:seed-register`
-created the five categories empty and inactive; `content:sync` imported the three policies as drafts carrying
+created the five categories empty and inactive (that command existed at the time and was removed on 11
+December — a category is now created by `escalation:record`, with its contact, because the pair as
+written described two different behaviours); `content:sync` imported the three policies as drafts carrying
 their genuine approval metadata. Staging now reports **3 of 7 met** — intussusception, backup, credentials.
 
 **So the honest position is: DoD #8 is evidenced for the artifact path and for the gate path, and not for

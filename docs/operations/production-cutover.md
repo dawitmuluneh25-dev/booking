@@ -176,7 +176,7 @@ of these is done in the environment being prepared, by the role that owns it:
 | Policy publication (D-01) | Legal / Data Protection | publish the three pages with approver and approval date |
 | Retention activation (D-02) | Legal / Data Protection | validation record for this build's fingerprint, then `RETENTION_SCHEDULE_ACTIVE=true` |
 | Intussusception sign-off (D-03) | Clinical Approver | the page is already gated on the recorded sign-off |
-| Escalation routes (D-06) | Operations / Clinical | `escalation:seed-register`, then record and verify the five routes |
+| Escalation routes (D-06) | Operations / Clinical | record each route with `escalation:record`, then `escalation:verify` |
 | Operational coverage (D-07) | Operations | holder **and** deputy for the five appointments |
 | Backup readiness | Engineering | the restore drill: `db:restore-drill --record` |
 | Credential readiness (D-10) | Operations Lead | the five outstanding rows, plus the D-08 recovery copy |
@@ -198,8 +198,7 @@ $C content:publish policy.booking --actor=<approver-email> --yes
 $C content:publish policy.referral --actor=<approver-email> --yes
 $C content:publish service.intussusception --actor=<approver-email> --yes
 
-# D-06. Recording is not verifying: a filled-in route counts only once somebody says who answered it.
-$C escalation:seed-register
+# D-06. Recording is not verifying: a route counts only once somebody says who answered it.
 $C escalation:record primary --label="…" --contact-name="…" --contact-phone="+251…" --actor=<email> --yes
 $C escalation:verify primary --note="who confirmed the number, how, and when" --actor=<email> --yes
 # …the same pair for secondary, receiving_team, after_hours and technical_fallback

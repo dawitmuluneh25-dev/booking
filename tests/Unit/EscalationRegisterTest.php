@@ -7,18 +7,22 @@ namespace Tests\Unit;
 use App\Domain\EscalationReadiness;
 use App\Domain\EscalationRoute;
 use App\Domain\EscalationRouteKind;
-use App\Domain\SeedEscalationRegister;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\InMemoryEscalationRouteRepository;
 
 /**
- * D-06's register: five categories, listed before anybody answers them.
+ * D-06's register: five categories, and the line between recording a contact and verifying one.
  *
- * HR-ENG-DEC-R1-003 D-06 requires the register to contain five named route categories and, in the
- * same breath, forbids inventing contact names, numbers, addresses or URLs. Those two requirements
- * are only compatible if a category can exist empty. This pins the shape of that compromise: five
- * rows, inactive, unverified, holding nothing but the receiving role the decision names, and a
- * seeding step that is safe to run twice.
+ * HR-ENG-DEC-R1-003 D-06 requires the register to contain five named route categories and, in the same
+ * breath, forbids inventing contact names, numbers, addresses or URLs. Until 11 December a seeder created
+ * the five categories empty and `escalation:record` was documented as filling them in — but it inserts, so
+ * the two descriptions disagreed and re-seeding made the gate unclosable. The seeder was removed by owner
+ * decision: a category now comes into existence only alongside a contact somebody supplied.
+ *
+ * What is left to pin is the shape of that compromise rather than the seeding step. A category that exists
+ * with a contact but no verification still counts toward nothing, which is why recording and verifying are
+ * two commands; and escalation stays disabled until the three required routes are verified, not until they
+ * are listed.
  */
 final class EscalationRegisterTest extends TestCase
 {
@@ -29,6 +33,13 @@ final class EscalationRegisterTest extends TestCase
         'SURGICAL_TEAM' => 'Receiving surgical or paediatric team',
         'AFTER_HOURS' => 'Verified on-call clinician',
         'TECHNICAL_SUPPORT' => 'Engineering support lead',
+    ];
+
+    /** The three D-06 categories that gate activation. */
+    private const REQUIRED = [
+        EscalationRouteKind::Primary,
+        EscalationRouteKind::Secondary,
+        EscalationRouteKind::ReceivingTeam,
     ];
 
     private InMemoryEscalationRouteRepository $routes;
@@ -64,88 +75,82 @@ final class EscalationRegisterTest extends TestCase
         self::assertSame(['PRIMARY_IR', 'SECONDARY_RAD', 'SURGICAL_TEAM'], $required);
     }
 
-    public function testSeedingCreatesFiveCategoriesThatCountTowardNothing(): void
+    public function testAnEmptyRegisterLeavesEscalationDisabledAndNamesWhatIsMissing(): void
     {
-        $result = (new SeedEscalationRegister($this->routes))->execute('2026-11-23 09:00:00');
-
-        self::assertCount(5, $result['created']);
-        self::assertSame([], $result['existing']);
-
-        $all = $this->routes->all();
-        self::assertCount(5, $all);
-
-        foreach ($all as $route) {
-            self::assertFalse($route->isActive, $route->kind->routeKey() . ' was seeded active.');
-            self::assertFalse($route->hasContact(), $route->kind->routeKey() . ' was seeded with a contact.');
-            self::assertFalse($route->isVerified(), $route->kind->routeKey() . ' was seeded verified.');
-            self::assertFalse($route->countsTowardActivation());
-        }
-
-        // The whole point of seeding empty categories: the board still says escalation is disabled,
-        // and names what is missing rather than claiming a capability nobody has confirmed.
         $report = (new EscalationReadiness($this->routes))->assess();
 
-        self::assertFalse($report->activated);
+        self::assertFalse($report->activated, 'Escalation was active with no route recorded at all.');
+        self::assertSame(
+            ['PRIMARY_IR', 'SECONDARY_RAD', 'SURGICAL_TEAM'],
+            array_map(static fn (EscalationRouteKind $kind): string => $kind->routeKey(), $report->missing),
+            'The board must name the routes to go and confirm, not just say the capability is unavailable.',
+        );
+    }
+
+    public function testARecordedContactWithoutVerificationDoesNotActivateEscalation(): void
+    {
+        // The property the deleted seeder tests used to cover from the other direction: filling the
+        // register in is not the same act as confirming somebody answers. All three required routes are
+        // present and carry a number here, and escalation is still off.
+        foreach (self::REQUIRED as $kind) {
+            $this->routes->create($this->route($kind));
+        }
+
+        $report = (new EscalationReadiness($this->routes))->assess();
+
+        self::assertFalse($report->activated, 'A roster nobody has checked switched urgent escalation on.');
         self::assertCount(3, $report->missing);
     }
 
-    public function testSeedingTwiceCreatesNothingAndLeavesAFilledRouteAlone(): void
+    public function testVerifiedRequiredRoutesActivateEscalation(): void
     {
-        // Operations has already recorded and verified a primary contact; a later run of the seeder
-        // — a deploy step, a support call, somebody being thorough — must not touch it.
-        $filled = $this->routes->create(new EscalationRoute(
+        foreach (self::REQUIRED as $kind) {
+            $this->routes->create($this->route($kind, verified: true));
+        }
+
+        $report = (new EscalationReadiness($this->routes))->assess();
+
+        self::assertTrue($report->activated);
+        self::assertSame([], $report->missing);
+    }
+
+    public function testAnInactiveRouteCountsTowardNothingEvenWhenVerified(): void
+    {
+        // Retiring a route is a decision, and it has to take the capability away with it.
+        foreach (self::REQUIRED as $kind) {
+            $this->routes->create($this->route(
+                $kind,
+                verified: true,
+                active: $kind !== EscalationRouteKind::ReceivingTeam,
+            ));
+        }
+
+        $report = (new EscalationReadiness($this->routes))->assess();
+
+        self::assertFalse($report->activated, 'A retired route was still counted as coverage.');
+        self::assertSame(
+            ['SURGICAL_TEAM'],
+            array_map(static fn (EscalationRouteKind $kind): string => $kind->routeKey(), $report->missing),
+        );
+    }
+
+    private function route(
+        EscalationRouteKind $kind,
+        bool $verified = false,
+        bool $active = true,
+    ): EscalationRoute {
+        return new EscalationRoute(
             id: 0,
-            kind: EscalationRouteKind::Primary,
-            label: 'Primary receiving interventional radiologist',
+            kind: $kind,
+            label: $kind->receivingRole(),
             contactName: 'Dr Example',
             contactPhone: '+251911000555',
             isStaffed: true,
-            isActive: true,
-            verifiedByUserId: null,
-            verifiedAtUtc: null,
-            verificationNote: null,
-            createdAtUtc: '2026-11-23 08:00:00',
-        ));
-
-        $seeder = new SeedEscalationRegister($this->routes);
-
-        $first = $seeder->execute('2026-11-23 09:00:00');
-        self::assertCount(4, $first['created']);
-        self::assertSame(['PRIMARY_IR'], array_map(
-            static fn (EscalationRouteKind $kind): string => $kind->routeKey(),
-            $first['existing'],
-        ));
-
-        $second = $seeder->execute('2026-11-23 10:00:00');
-        self::assertSame([], $second['created']);
-        self::assertCount(5, $second['existing']);
-
-        $stored = $this->routes->find($filled->id);
-        self::assertNotNull($stored);
-        self::assertSame('+251911000555', $stored->contactPhone);
-        self::assertTrue($stored->isActive);
-        self::assertTrue($stored->hasContact());
-    }
-
-    public function testARetiredRouteIsNotRecreatedAsABlankOne(): void
-    {
-        $result = (new SeedEscalationRegister($this->routes))->execute('2026-11-23 09:00:00');
-        self::assertCount(5, $result['created']);
-
-        $afterHours = null;
-
-        foreach ($this->routes->all() as $route) {
-            if ($route->kind === EscalationRouteKind::AfterHours) {
-                $afterHours = $route;
-            }
-        }
-
-        self::assertNotNull($afterHours);
-        $this->routes->retire($afterHours->id, '2026-11-23 11:00:00');
-
-        $again = (new SeedEscalationRegister($this->routes))->execute('2026-11-23 12:00:00');
-
-        self::assertSame([], $again['created'], 'A retired route was recreated, erasing the decision to retire it.');
-        self::assertCount(5, $this->routes->all());
+            isActive: $active,
+            verifiedByUserId: $verified ? 7 : null,
+            verifiedAtUtc: $verified ? '2026-12-11 09:00:00' : null,
+            verificationNote: $verified ? 'Called the number and somebody answered.' : null,
+            createdAtUtc: '2026-12-11 08:00:00',
+        );
     }
 }

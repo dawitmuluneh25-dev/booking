@@ -338,8 +338,9 @@ final class ReleaseGates
         if ($facts->escalationRoutesTotal === 0) {
             return [
                 'state' => self::OPEN,
-                'detail' => 'No escalation route exists. escalation:seed-register creates the five D-06'
-                    . ' categories empty and inactive.',
+                'detail' => 'No escalation route exists. escalation:record creates one D-06 route with its'
+                    . ' contact, and escalation:verify is what makes it count. Nothing here can supply a'
+                    . ' contact nobody has confirmed, which is why this gate is Operations / Clinical\'s.',
             ];
         }
 

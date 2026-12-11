@@ -19,10 +19,15 @@ use App\Validation\Validator;
 /**
  * `escalation:record <kind> --label=<x> --contact-name=<x> --contact-phone=<x> [--unstaffed] --actor=<email> --yes`
  *
- * Fills in one of D-06's five route categories, which `escalation:seed-register` created empty. It is the
- * console twin of the "record a contact" form on /admin/escalation-routes, and it exists for the same
- * reason `content:publish` does: the form lives behind a published site, and the release gate that counts
- * verified routes has to be closable before the site publishes (R-18).
+ * Creates one of D-06's five route categories, with its contact. It is the console twin of the "record a
+ * contact" form on /admin/escalation-routes, and it exists for the same reason `content:publish` does: the
+ * form lives behind a published site, and the release gate that counts verified routes has to be closable
+ * before the site publishes (R-18).
+ *
+ * There used to be an `escalation:seed-register` in front of this, creating the five categories empty and
+ * inactive. It was removed on 11 December by owner decision: its docblock said this command filled in rows
+ * it had created, and this command inserts, so the pair described two different behaviours. `routes->create`
+ * is the only way a category comes into existence now, and it cannot create one without a contact.
  *
  * Recording is still not verifying. A row written here has no verifier and no date, so it counts toward
  * nothing until somebody runs `escalation:verify`. Keeping the two acts apart is the point of the pair,

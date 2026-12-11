@@ -103,7 +103,7 @@ close them in the prepared environment:
 | Policy publication | `content:sync`, then `content:publish policy.privacy` (and `policy.booking`, `policy.referral`) |
 | Intussusception activation | `content:publish service.intussusception` — refused without the recorded sign-off |
 | Retention activation | the validation record, then `RETENTION_SCHEDULE_ACTIVE=true` |
-| Escalation routes | `escalation:seed-register`, then `escalation:record` **and** `escalation:verify` per route |
+| Escalation routes | `escalation:record` **and** `escalation:verify` per route |
 | Operational coverage | `appointments:assign` per appointment, with a holder and a deputy |
 | Backup readiness | `db:backup --require-encryption`, then `db:restore-drill --record` |
 | Credential readiness | the register's `issued_on`/`rotated_on` dates and the D-08 recovery copy |
