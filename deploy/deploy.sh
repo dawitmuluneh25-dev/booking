@@ -255,10 +255,18 @@ header_disclosure() {
 # must answer 200 or the deploy is red — which means the three approved service pages have to be
 # published before this deploy can pass stage 9. That is the point: the check now fails on the fault it
 # was written for, and the remedy is `content:publish`, not a weaker expectation.
+#
+# `/sitemap.xml` and `/robots.txt` take no allowance either, for a different reason: they are the crawl
+# surface itself. A robots.txt that 404s is no crawl policy at all, and a sitemap that 404s is a document
+# search engines have been told to read and cannot. Neither depends on gate 1 — one is a file the release
+# ships, the other is generated from the same `servable()` call the services index uses — so a 404 here is
+# the code being wrong, never content being unpublished.
 PUBLIC_URLS='
 / 200 - -
 /privacy 200,404 - -
 /booking-policy 200,404 - -
+/sitemap.xml 200 - -
+/robots.txt 200 - -
 /request 301 /request-account 200
 /referrers 301 /my-referrals 200,403
 /procedures 301 /services 200
